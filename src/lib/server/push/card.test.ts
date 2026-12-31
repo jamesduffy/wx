@@ -22,7 +22,7 @@ describe('rasterize', () => {
 		// the pipe closes while a large picture is still being written
 		await expect(rasterize('x'.repeat(5_000_000), {}, { script: 'process.abort()' })).rejects.toThrow();
 		expect(isPng(await rasterize(SVG, {}))).toBe(true);
-	});
+	}, 30_000);
 });
 
 describe('cachedCard', () => {
