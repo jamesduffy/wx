@@ -14,6 +14,7 @@ import { fetchAlerts } from './nws';
 import { fetchAir } from './purpleair';
 import { round, roundCurrent, roundForecast } from './round';
 import { sunMoon, sunTimes } from './sunmoon';
+import { openUdp, type UdpMessage } from './udp';
 import { openStream, parseForecast, parseObservations, parseObsSt, parseStations, TempestRest, type Station, type StreamEvent } from './tempest';
 import { addDays, dateLabel, dayStart, localHour } from './time';
 
@@ -33,15 +34,28 @@ interface State {
 	alertsFetched: number;
 	location: PublicLocation | null;
 	liveStrikes: { time: number; distance: number }[];
+	local: LocalState;
 	stops: (() => void)[];
 	started: Promise<void> | null;
 }
+
+/** What has been learned from the local network. Never published except signal and firmware. */
+interface LocalState {
+	elevation: number | null;
+	serial: string | null;
+	lastObs: number; // wall-clock times of the last broadcast of each kind
+	lastWind: number;
+	status: { at: number; rssi: number | null; voltage: number | null; firmware: string | null } | null;
+	lastRainStart: number;
+}
+
+const noLocal = (): LocalState => ({ elevation: null, serial: null, lastObs: 0, lastWind: 0, status: null, lastRainStart: 0 });
 
 // Kept on globalThis so dev-server module reloads don't start a second collector.
 const globals = globalThis as typeof globalThis & { __wxCollector?: State };
 const state: State = (globals.__wxCollector ??= {
 	store: null, station: null, latest: null, forecast: null, air: null, alerts: [], alertsFetched: 0,
-	location: null, liveStrikes: [], stops: [], started: null
+	location: null, liveStrikes: [], local: noLocal(), stops: [], started: null
 });
 
 export function getStore(): Store | null {
@@ -185,12 +199,14 @@ export function getSnapshot(): Snapshot {
 
 export function getStationInfo(): StationInfo {
 	const obs = state.latest;
+	const status = state.local.status && Date.now() - state.local.status.at < 10 * MINUTE ? state.local.status : null;
+	const battery = obs?.battery ?? status?.voltage ?? null;
 	return {
 		online: !!obs && Date.now() - obs.time < 10 * MINUTE,
 		lastObservation: obs?.time ?? null,
-		batteryVolts: obs?.battery != null ? round(obs.battery, 2) : null,
-		signalRssi: null, // not offered by the documented cloud API
-		firmware: config.mock ? 'mock' : (state.station?.firmware ?? null),
+		batteryVolts: battery === null ? null : round(battery, 2),
+		signalRssi: status?.rssi ?? null, // only the local broadcasts carry it
+		firmware: config.mock ? 'mock' : (status?.firmware ?? state.station?.firmware ?? null),
 		since: state.store?.firstObsTime() ?? null
 	};
 }
@@ -220,10 +236,43 @@ function emitWind(time: number, windAvg: number, windDir: number) {
 	bus.emit('rapidWind', { time, windAvg: round(windAvg), windDir: round(windDir, 0) % 360 });
 }
 
+/** The same strike can arrive over both sources; it is counted once. */
 function emitStrike(time: number, distance: number) {
 	const strike = { time, distance: round(distance) };
+	if (state.liveStrikes.some((s) => s.time === strike.time && s.distance === strike.distance)) return;
 	state.liveStrikes.push(strike);
 	bus.emit('strike', strike);
+}
+
+function emitRainStart(time: number) {
+	if (Math.abs(time - state.local.lastRainStart) < 5 * MINUTE) return;
+	state.local.lastRainStart = time;
+	bus.emit('rainStart', { time });
+}
+
+const elevation = () => config.stationElevation ?? state.station?.elevation ?? state.local.elevation;
+
+function onLocal(m: UdpMessage) {
+	if (m.type === 'hubStatus') return;
+	const local = state.local;
+	let serial = config.tempestSerial ?? state.station?.serial ?? local.serial;
+	// With nothing configured, stay with the first Tempest sensor heard.
+	if (!serial && m.serial.startsWith('ST-')) serial = local.serial = m.serial;
+	if (m.serial !== serial) return;
+
+	if (m.type === 'obs') {
+		local.lastObs = Date.now();
+		ingest(m.obs.map((o) => parseObsSt(o, elevation())).filter((o): o is Obs => o !== null));
+	} else if (m.type === 'rapidWind') {
+		local.lastWind = Date.now();
+		emitWind(m.time, m.windAvg, m.windDir);
+	} else if (m.type === 'rainStart') {
+		emitRainStart(m.time);
+	} else if (m.type === 'strike') {
+		emitStrike(m.time, m.distance);
+	} else {
+		local.status = { at: Date.now(), rssi: m.rssi, voltage: m.voltage, firmware: m.firmware };
+	}
 }
 
 function setAir(air: AirQuality) {
@@ -303,7 +352,7 @@ async function sync(api: TempestRest, station: Station, signal: () => boolean) {
 	while (!signal()) {
 		const start = Math.max(origin, cursor - HOUR);
 		const end = Math.min(start + WINDOW, Date.now());
-		const rows = parseObservations(await api.observations(station.deviceId, { start, end }), station.elevation);
+		const rows = parseObservations(await api.observations(station.deviceId, { start, end }), elevation());
 		if (signal()) return;
 		ingest(rows);
 		cursor = end;
@@ -314,14 +363,17 @@ async function sync(api: TempestRest, station: Station, signal: () => boolean) {
 }
 
 function onStream(e: StreamEvent) {
-	const station = state.station!;
+	const now = Date.now();
 	if (e.type === 'obs') {
-		const obs = parseObsSt(e.obs, station.elevation);
+		// In auto mode the cloud only fills in while the local broadcasts are quiet.
+		if (config.tempestSource === 'auto' && now - state.local.lastObs < 150_000) return;
+		const obs = parseObsSt(e.obs, elevation());
 		if (obs) ingest([obs]);
 	} else if (e.type === 'rapidWind') {
+		if (config.tempestSource === 'auto' && now - state.local.lastWind < 30_000) return;
 		emitWind(e.time, e.windAvg, e.windDir);
 	} else if (e.type === 'rainStart') {
-		bus.emit('rainStart', { time: e.time });
+		emitRainStart(e.time);
 	} else {
 		emitStrike(e.time, e.distance);
 	}
@@ -330,13 +382,16 @@ function onStream(e: StreamEvent) {
 function startStation(api: TempestRest, station: Station) {
 	let stopped = false;
 	state.stops.push(() => (stopped = true));
-	state.stops.push(openStream(config.tempestToken!, station.deviceId, onStream));
+	// With TEMPEST_SOURCE=local the cloud supplies only history and the forecast.
+	if (config.tempestSource !== 'local') {
+		state.stops.push(openStream(config.tempestToken!, station.deviceId, onStream));
 
-	// REST fallback: only when the socket has been quiet for over two report intervals.
-	every(MINUTE, 'observation poll', async () => {
-		if (state.latest && Date.now() - state.latest.time < 150_000) return;
-		ingest(parseObservations(await api.observations(station.deviceId), station.elevation));
-	});
+		// REST fallback: only when nothing has arrived for over two report intervals.
+		every(MINUTE, 'observation poll', async () => {
+			if (state.latest && Date.now() - state.latest.time < 150_000) return;
+			ingest(parseObservations(await api.observations(station.deviceId), elevation()));
+		});
+	}
 	every(15 * MINUTE, 'history sync', () => sync(api, station, () => stopped));
 	every(20 * MINUTE, 'forecast', async () => {
 		setForecast(parseForecast(await api.forecast(station.stationId)));
@@ -344,22 +399,8 @@ function startStation(api: TempestRest, station: Station) {
 	});
 }
 
-async function startLive() {
-	const store = (state.store = new Store(join(config.dataDir, 'wx.db'), config.timeZone));
-	const api = new TempestRest(config.tempestToken!);
-
-	// Serve the last known data immediately after a restart.
-	state.latest = store.latestObs();
-	const air = store.latestAir();
-	if (air) state.air = { ...air, category: aqiCategory(air.aqi) };
-	const cached = (key: string) => {
-		const v = store.getMeta(key);
-		return v ? JSON.parse(v) : null;
-	};
-	state.location = cached('publicLocation');
-	state.forecast = cached('forecast');
-
-	updateLocation(null);
+/** Station metadata and everything that needs it, retried until it succeeds. */
+function startCloud(api: TempestRest) {
 	let stopped = false;
 	state.stops.push(() => (stopped = true));
 	let retries = 0;
@@ -368,6 +409,8 @@ async function startLive() {
 			const station = parseStations(await api.stations(), config.tempestStationId);
 			if (stopped) return;
 			state.station = station;
+			// Remembered so local readings still work if the internet is down after a restart.
+			state.store!.setMeta('device', JSON.stringify({ elevation: station.elevation, serial: station.serial }));
 			updateLocation(station);
 			startStation(api, station);
 		} catch (e) {
@@ -380,6 +423,33 @@ async function startLive() {
 		}
 	};
 	void connect();
+}
+
+async function startLive() {
+	const store = (state.store = new Store(join(config.dataDir, 'wx.db'), config.timeZone));
+	const token = config.tempestToken;
+
+	// Serve the last known data immediately after a restart.
+	state.latest = store.latestObs();
+	const air = store.latestAir();
+	if (air) state.air = { ...air, category: aqiCategory(air.aqi) };
+	const cached = (key: string) => {
+		const v = store.getMeta(key);
+		return v ? JSON.parse(v) : null;
+	};
+	state.location = cached('publicLocation');
+	// Without a token there is no way to refresh a forecast, so an old one is not shown.
+	state.forecast = token ? cached('forecast') : null;
+	if (token) Object.assign(state.local, cached('device'));
+
+	updateLocation(null);
+	// Without a token, `auto` has nothing to fall back to and behaves as `local`.
+	if (config.tempestSource !== 'cloud') {
+		if (!token && config.stationElevation === null)
+			console.warn('[wx] STATION_ELEVATION is not set: local readings are withheld until it is');
+		state.stops.push(openUdp(config.udpPort, onLocal, config.tempestHubIp));
+	}
+	if (token) startCloud(new TempestRest(token));
 
 	every(2 * MINUTE, 'nws alerts', async () => {
 		// The offset point, so the true position is never sent to a third party.
@@ -428,6 +498,6 @@ export function stopCollector() {
 	state.store?.close();
 	Object.assign(state, {
 		store: null, station: null, latest: null, forecast: null, air: null, alerts: [],
-		alertsFetched: 0, location: null, liveStrikes: [], started: null
+		alertsFetched: 0, location: null, liveStrikes: [], local: noLocal(), started: null
 	});
 }

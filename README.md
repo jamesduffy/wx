@@ -34,6 +34,10 @@ Keep values that contain spaces quoted. To run the production build locally: `np
 | `PURPLEAIR_API_KEY` | PurpleAir read key | none |
 | `PURPLEAIR_SENSOR_INDEX` | Numeric sensor index | none |
 | `STATION_LAT`, `STATION_LON` | Station position, server-side only | none |
+| `TEMPEST_SOURCE` | `cloud`, `local` or `auto` ([local data](#local-data-from-the-hub)) | `cloud` |
+| `TEMPEST_SERIAL` | Only listen to this device serial number (local data) | any |
+| `TEMPEST_HUB_IP` | Only accept broadcasts from this hub address | any |
+| `STATION_ELEVATION` | Metres above sea level, for pressure from local readings | none |
 | `TZ` | Station time zone | `America/Los_Angeles` |
 | `DATA_DIR` | Database directory (`/data` in the container) | `./data` |
 | `SITE_URL` | Public URL used in links | `https://wx.duffy.xyz` |
@@ -71,37 +75,42 @@ Generate them once and keep them. Changing the keys invalidates existing subscri
 
 ### Image
 
-On a push to `main`, GitHub Actions type-checks, tests, builds, and pushes `ghcr.io/<owner>/duffy-wx` for `linux/amd64` and `linux/arm64`, tagged `latest` and `sha-<commit>`. Pull requests build the image but do not push it.
+On a push to `main`, GitHub Actions type-checks, tests, builds, and pushes `ghcr.io/jamesduffy/duffy-wx` for `linux/amd64` and `linux/arm64`, tagged `latest` and `sha-<commit>`. Pull requests build the image but do not push it.
 
 After the first publish, open the package settings on GitHub and check that its visibility is **public**, so the Docker host can pull without credentials.
-
-### Cloudflare Tunnel
-
-1. In the Cloudflare dashboard (Zero Trust), go to Networks, Tunnels, and create a tunnel of type **Cloudflared**.
-2. Copy the tunnel token (the long string after `--token` in the install command). This is `TUNNEL_TOKEN`.
-3. Add a public hostname: `wx.duffy.xyz`, service type **HTTP**, URL `app:3000`.
-4. Until launch, restrict the hostname with a Cloudflare Access application.
-
-If a tunnel already runs on the host, leave `COMPOSE_PROFILES` empty, attach that `cloudflared` container to the `duffy-wx` network (`docker network connect duffy-wx <container>`, or declare the network in its own stack so it survives recreation), and point the hostname at `http://app:3000`.
 
 ### Portainer
 
 1. Stacks, Add stack. Use the **Repository** option pointing at this repo with compose path `docker-compose.yml`, or paste the file into the web editor.
-2. Add environment variables from [.env.example](.env.example). At minimum: `GHCR_OWNER`, the Tempest values, `STATION_LAT`, `STATION_LON`, `TUNNEL_TOKEN` and `COMPOSE_PROFILES=tunnel`. Do not set `DATA_DIR`; the stack fixes it to `/data`.
+2. Add environment variables from [.env.example](.env.example). At minimum: the Tempest values, `STATION_LAT` and `STATION_LON`. Set `APP_PORT` if 3000 is taken. Do not set `DATA_DIR`; the stack fixes it to `/data`.
 3. Deploy. The app should report **healthy** (it is checked on `/api/health`).
 
 To update, choose **Pull and redeploy** (with re-pull image enabled), or turn on stack polling. To roll back, set `IMAGE_TAG` to an earlier `sha-<commit>`.
 
 Without Portainer: `docker compose up -d`, with the values in `.env`.
 
+### Connecting your Cloudflare Tunnel
+
+The stack does not include a tunnel; it publishes the app on the Docker host for one you run separately. In your tunnel, add a public hostname `wx.duffy.xyz` with service type **HTTP** and URL `http://<docker-host>:3000` (your `APP_PORT`). Until launch, restrict the hostname with a Cloudflare Access application.
+
+Alternatively, if `cloudflared` is a container on the same host, it can join the app's Docker network instead: `docker network connect duffy-wx_default <container>` (the network is named after the stack), then use `http://app:3000`. Declare it as an external network in the tunnel's stack so this survives recreation. You can then set `APP_BIND=127.0.0.1` so the port is not on the LAN. This does not apply to `docker-compose.local.yml`, which uses host networking.
+
+### Local data from the hub
+
+The app can read the Tempest hub's UDP broadcasts on port 50222 directly from the LAN. Set `TEMPEST_SOURCE` to `local`, or `auto` to fall back to the cloud. Keep the Tempest token and station ID set: the forecast and history still come from the cloud. Set `STATION_ELEVATION` (metres) so pressure can be computed.
+
+Docker's bridge network does not receive LAN broadcasts, so deploy [docker-compose.local.yml](docker-compose.local.yml) instead of `docker-compose.yml`: paste it into the Portainer web editor, or run `docker compose -f docker-compose.local.yml up -d`. It uses the same data volume, so remove the other stack first.
+
+- The Docker host must run **Linux** and be on the **same LAN/VLAN** as the hub. Docker Desktop on macOS or Windows will not receive the broadcasts.
+- If the host has a firewall, allow inbound UDP 50222 from the LAN, and TCP `APP_PORT` from wherever the tunnel connects.
+- The web server listens directly on the host. Point the tunnel at `http://<docker-host>:3000` (your `APP_PORT`). `APP_BIND` sets the listen address: if `cloudflared` runs on the same host outside Docker, or with host networking, use `127.0.0.1` and point it at `http://localhost:3000`.
+
 ### Behind the proxy
 
-`cloudflared` connects to the app over plain HTTP inside the Docker network, so adapter-node has to be told how the outside world sees it:
+The tunnel connects to the app over plain HTTP, so adapter-node has to be told how the outside world sees it:
 
-- `ORIGIN=https://wx.duffy.xyz` sets the public URL. Without it, URLs and the cross-site form protection can be wrong. It must match exactly what is in the browser's address bar. With it set, `PROTOCOL_HEADER` and `HOST_HEADER` are unnecessary.
-- `ADDRESS_HEADER=CF-Connecting-IP` gives the app the visitor's IP instead of the tunnel's, which rate limiting needs. Clients can forge this header if they can reach the app directly, so do not publish the port. If you do need direct LAN access, set `ADDRESS_HEADER` to empty.
-
-No ports are published. To test from the host, add `ports: ["127.0.0.1:3000:3000"]` to the `app` service temporarily.
+- `ORIGIN=https://wx.duffy.xyz` sets the public URL. It must match what is in the browser's address bar, so form posts and push subscription work only through that address, not through `http://<docker-host>:3000`. With it set, `PROTOCOL_HEADER` and `HOST_HEADER` are unnecessary.
+- `ADDRESS_HEADER=CF-Connecting-IP` gives the app the visitor's IP instead of the tunnel's, which rate limiting needs. The app trusts this header from whoever connects, so anyone who can reach the port directly can forge it and get round per-visitor limits. Internet visitors come through Cloudflare, which sets it, but devices on your LAN can reach the published port. Never forward the port on your router. To close the gap, narrow `APP_BIND` (or join the tunnel's network and use `127.0.0.1`), or firewall the port to the tunnel's host. If you do not use Cloudflare, set `ADDRESS_HEADER` to empty.
 
 ## Backup and restore
 

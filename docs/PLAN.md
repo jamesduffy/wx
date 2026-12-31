@@ -16,7 +16,7 @@ Duffy WX: a public, showcase-quality weather site fed by our Tempest, for family
 | History | Everything since the station was installed |
 | Data | Tempest cloud API; air quality from the PurpleAir API |
 | Stack | TypeScript, SvelteKit, SQLite |
-| Hosting | One Docker image on GHCR, run with Portainer / docker-compose, exposed by Cloudflare Tunnel |
+| Hosting | One Docker image on GHCR, run with Portainer / docker-compose, exposed by a Cloudflare Tunnel that runs separately |
 | Alerts | Web push |
 | Release | One launch with everything |
 | Repo | Public |
@@ -75,7 +75,7 @@ Motion is transform-only, stops while the scene is offscreen or the tab is hidde
 
 ```
 Tempest hub -> WeatherFlow cloud --REST + WebSocket--+
-PurpleAir API ---------------------------------------+-> SvelteKit server -> Cloudflare Tunnel -> visitors
+PurpleAir API ---------------------------------------+-> SvelteKit server -> Cloudflare Tunnel (separate) -> visitors
 NWS alerts API --------------------------------------+      | SQLite (volume)      (live updates via SSE)
                                                             +-> web push
 ```
@@ -106,7 +106,7 @@ NWS alerts API --------------------------------------+      | SQLite (volume)   
 ### Deployment
 
 - GitHub Actions: lint, test, build, push `ghcr.io/<owner>/duffy-wx` tagged `latest` and by commit.
-- `docker-compose.yml` for Portainer: app, data volume, health check, and `cloudflared` (or join an existing tunnel).
+- `docker-compose.yml` for Portainer: app, data volume, health check and a configurable published port. The Cloudflare Tunnel is not part of the stack.
 - Updates: Portainer stack polling or a manual re-pull.
 
 ## Build order
@@ -114,7 +114,7 @@ NWS alerts API --------------------------------------+      | SQLite (volume)   
 All of this ships in one launch; the order puts the risky parts first.
 
 1. **Art and design prototype**: Poppy character sheet, three scenes, home screen with fake data. *Approval gate.*
-2. **Skeleton and pipeline**: SvelteKit, Docker, Actions, tunnel, placeholder at wx.duffy.xyz (access-restricted until launch).
+2. **Skeleton and pipeline**: SvelteKit, Docker, Actions, public hostname on the existing tunnel, placeholder at wx.duffy.xyz (access-restricted until launch).
 3. **Data**: collector, database, backfill, live stream.
 4. **Home screen and detail views**, forecast, sun and moon, air quality, NWS alerts.
 5. **Full scene set** and live moments.
@@ -137,4 +137,3 @@ The Tempest docs are a JavaScript app that couldn't be read automatically, so th
 - [ ] Tempest personal access token (tempestwx.com, Settings, Data Authorizations) and station ID
 - [ ] PurpleAir read API key and sensor index
 - [ ] Docker host architecture (amd64 or arm64)
-- [ ] Whether a Cloudflare tunnel already runs on that host

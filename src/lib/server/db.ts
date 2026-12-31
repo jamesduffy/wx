@@ -6,6 +6,8 @@ import { metricPlaces, round } from './round';
 import { addDays, dateLabel, dayStart, yearStart } from './time';
 
 const HOUR = 3_600_000;
+/** Reports are at least a minute apart; rows closer than this are one observation seen twice. */
+const SAME_OBSERVATION_MS = 55_000;
 /** Longest bucket the Tempest API returns. */
 const COARSEST_MS = 180 * 60_000;
 
@@ -115,6 +117,12 @@ export class Store {
 			.get(r.time - span, r.time + span, minutes)) return false;
 		this.q('DELETE FROM obs WHERE time > ? AND time < ? AND intervalMin > ? AND abs(time - ?) < intervalMin * 60000')
 			.run(r.time - COARSEST_MS, r.time + COARSEST_MS, minutes, r.time);
+		// The same reading from another source may carry a timestamp rounded to the minute.
+		// Only the nearest row is replaced, so its neighbour a minute away survives.
+		if (!this.q('SELECT 1 FROM obs WHERE time = ?').get(r.time))
+			this.q(`DELETE FROM obs WHERE time = (SELECT time FROM obs WHERE time > ? AND time < ?
+				AND coalesce(intervalMin, 1) <= ? ORDER BY abs(time - ?) LIMIT 1)`)
+				.run(r.time - SAME_OBSERVATION_MS, r.time + SAME_OBSERVATION_MS, minutes, r.time);
 		return true;
 	}
 

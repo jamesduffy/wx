@@ -1,38 +1,46 @@
 # Portainer stack / docker compose for wx.duffy.xyz. Variables are described in .env.example.
-# No ports are published: visitors arrive through the Cloudflare Tunnel.
+# The web server is published on APP_PORT for a reverse proxy or tunnel that you run
+# separately; none is included.
 name: duffy-wx
 
 services:
   app:
-    image: ghcr.io/${GHCR_OWNER:?set GHCR_OWNER to your lowercase GitHub user or org}/duffy-wx:${IMAGE_TAG:-latest}
+    image: ghcr.io/${GHCR_OWNER:-jamesduffy}/duffy-wx:${IMAGE_TAG:-latest}
     restart: unless-stopped
     init: true
+    ports:
+      - "${APP_BIND:-0.0.0.0}:${APP_PORT:-3000}:3000"
     environment:
-      TEMPEST_TOKEN: ${TEMPEST_TOKEN:-}
-      TEMPEST_STATION_ID: ${TEMPEST_STATION_ID:-}
-      PURPLEAIR_API_KEY: ${PURPLEAIR_API_KEY:-}
-      PURPLEAIR_SENSOR_INDEX: ${PURPLEAIR_SENSOR_INDEX:-}
-      STATION_LAT: ${STATION_LAT:-}
-      STATION_LON: ${STATION_LON:-}
-      BACKFILL_START: ${BACKFILL_START:-}
-      BACKFILL_DELAY_MS: ${BACKFILL_DELAY_MS:-2000}
-      LOCATION_SECRET: ${LOCATION_SECRET:-}
-      TZ: ${TZ:-America/Los_Angeles}
-      SITE_URL: ${SITE_URL:-https://wx.duffy.xyz}
-      NWS_USER_AGENT: ${NWS_USER_AGENT:-duffy-wx weather site}
-      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
-      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
-      VAPID_SUBJECT: ${VAPID_SUBJECT:-https://wx.duffy.xyz}
+      # cloud by default. local/auto need the hub's LAN broadcasts, which bridge
+      # networking does not receive: use docker-compose.local.yml for those.
+      TEMPEST_SOURCE: "${TEMPEST_SOURCE:-cloud}"
+      TEMPEST_SERIAL: "${TEMPEST_SERIAL:-}"
+      TEMPEST_HUB_IP: "${TEMPEST_HUB_IP:-}"
+      STATION_ELEVATION: "${STATION_ELEVATION:-}"
+      TEMPEST_TOKEN: "${TEMPEST_TOKEN:-}"
+      TEMPEST_STATION_ID: "${TEMPEST_STATION_ID:-}"
+      PURPLEAIR_API_KEY: "${PURPLEAIR_API_KEY:-}"
+      PURPLEAIR_SENSOR_INDEX: "${PURPLEAIR_SENSOR_INDEX:-}"
+      STATION_LAT: "${STATION_LAT:-}"
+      STATION_LON: "${STATION_LON:-}"
+      BACKFILL_START: "${BACKFILL_START:-}"
+      BACKFILL_DELAY_MS: "${BACKFILL_DELAY_MS:-2000}"
+      LOCATION_SECRET: "${LOCATION_SECRET:-}"
+      TZ: "${TZ:-America/Los_Angeles}"
+      SITE_URL: "${SITE_URL:-https://wx.duffy.xyz}"
+      NWS_USER_AGENT: "${NWS_USER_AGENT:-duffy-wx weather site}"
+      VAPID_PUBLIC_KEY: "${VAPID_PUBLIC_KEY:-}"
+      VAPID_PRIVATE_KEY: "${VAPID_PRIVATE_KEY:-}"
+      VAPID_SUBJECT: "${VAPID_SUBJECT:-https://wx.duffy.xyz}"
       DATA_DIR: /data
-      # adapter-node sits behind cloudflared, which speaks plain HTTP to it.
-      # ORIGIN fixes the public URL, so no forwarded proto/host headers are trusted.
-      ORIGIN: ${ORIGIN:-https://wx.duffy.xyz}
-      # Real visitor IP (for rate limits). Safe only while the app is reachable
-      # solely through Cloudflare, since a direct client could forge the header.
-      ADDRESS_HEADER: ${ADDRESS_HEADER-CF-Connecting-IP}
+      # The proxy or tunnel speaks plain HTTP to the app. ORIGIN fixes the public
+      # URL, so no forwarded proto/host headers are trusted.
+      ORIGIN: "${ORIGIN:-https://wx.duffy.xyz}"
+      # Visitor IP for rate limits. The port is reachable from your LAN, and a client
+      # there can forge this header. See "Behind the proxy" in the README.
+      ADDRESS_HEADER: "${ADDRESS_HEADER-CF-Connecting-IP}"
     volumes:
       - data:/data
-
 
 volumes:
   data:

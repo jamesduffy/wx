@@ -3,7 +3,7 @@ import { config } from './config';
 /** Strips secrets and coordinates from anything headed for a log. */
 export function scrub(text: string): string {
 	let out = text;
-	for (const secret of [config.tempestToken, config.purpleAirKey, config.vapidPrivate])
+	for (const secret of [config.tempestToken, config.purpleAirKey, config.vapidPrivate, config.tempestSerial, config.tempestHubIp])
 		if (secret) out = out.split(secret).join('[redacted]');
 	return out
 		.replace(/(token|api_key|key)=[^&\s"']+/gi, '$1=[redacted]')

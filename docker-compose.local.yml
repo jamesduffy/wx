@@ -1,0 +1,65 @@
+# Portainer stack / docker compose for wx.duffy.xyz using the Tempest hub's local UDP
+# broadcasts (port 50222). Use this INSTEAD OF docker-compose.yml, not alongside it; both
+# use the same data volume. Self-contained, so it can be pasted into Portainer's web editor.
+# No proxy or tunnel is included: point yours at http://<docker-host>:<APP_PORT>.
+#
+# Requires a Linux Docker host on the same LAN/VLAN as the hub. It does not work with
+# Docker Desktop on macOS or Windows, where "host" is a virtual machine.
+name: duffy-wx
+
+services:
+  app:
+    image: ghcr.io/${GHCR_OWNER:-jamesduffy}/duffy-wx:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    init: true
+    # Host networking is what lets the app hear the hub's broadcasts.
+    network_mode: host
+    environment:
+      # local: hub broadcasts only. auto: local, with the cloud as fallback.
+      TEMPEST_SOURCE: "${TEMPEST_SOURCE:-auto}"
+      TEMPEST_SERIAL: "${TEMPEST_SERIAL:-}"
+      TEMPEST_HUB_IP: "${TEMPEST_HUB_IP:-}"
+      STATION_ELEVATION: "${STATION_ELEVATION:-}"
+      TEMPEST_TOKEN: "${TEMPEST_TOKEN:-}"
+      TEMPEST_STATION_ID: "${TEMPEST_STATION_ID:-}"
+      PURPLEAIR_API_KEY: "${PURPLEAIR_API_KEY:-}"
+      PURPLEAIR_SENSOR_INDEX: "${PURPLEAIR_SENSOR_INDEX:-}"
+      STATION_LAT: "${STATION_LAT:-}"
+      STATION_LON: "${STATION_LON:-}"
+      BACKFILL_START: "${BACKFILL_START:-}"
+      BACKFILL_DELAY_MS: "${BACKFILL_DELAY_MS:-2000}"
+      LOCATION_SECRET: "${LOCATION_SECRET:-}"
+      TZ: "${TZ:-America/Los_Angeles}"
+      SITE_URL: "${SITE_URL:-https://wx.duffy.xyz}"
+      NWS_USER_AGENT: "${NWS_USER_AGENT:-duffy-wx weather site}"
+      VAPID_PUBLIC_KEY: "${VAPID_PUBLIC_KEY:-}"
+      VAPID_PRIVATE_KEY: "${VAPID_PRIVATE_KEY:-}"
+      VAPID_SUBJECT: "${VAPID_SUBJECT:-https://wx.duffy.xyz}"
+      DATA_DIR: /data
+      # With host networking there are no published ports: the web server listens
+      # directly on the Docker host, at this address and port.
+      HOST: "${APP_BIND:-0.0.0.0}"
+      PORT: "${APP_PORT:-3000}"
+      # The proxy or tunnel speaks plain HTTP to the app. ORIGIN fixes the public
+      # URL, so no forwarded proto/host headers are trusted.
+      ORIGIN: "${ORIGIN:-https://wx.duffy.xyz}"
+      # Visitor IP for rate limits. The port is reachable from your LAN, and a client
+      # there can forge this header. See "Behind the proxy" in the README.
+      ADDRESS_HEADER: "${ADDRESS_HEADER-CF-Connecting-IP}"
+    volumes:
+      - data:/data
+    # Replaces the image's check, which assumes the server listens on 127.0.0.1.
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "const h = process.env.HOST; fetch('http://' + (h === '0.0.0.0' ? '127.0.0.1' : h) + ':' + process.env.PORT + '/api/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+volumes:
+  data:
+    name: duffy-wx-data

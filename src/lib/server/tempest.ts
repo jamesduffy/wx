@@ -12,6 +12,7 @@ const SOCKET = 'wss://ws.weatherflow.com/swd/data';
 export interface Station {
 	stationId: number;
 	deviceId: number;
+	serial: string; // server-only: matches local broadcasts to this station
 	latitude: number | null;
 	longitude: number | null;
 	elevation: number | null; // sensor height above sea level, m
@@ -33,6 +34,7 @@ export function parseStations(body: unknown, stationId: number | null): Station 
 		return {
 			stationId: s.station_id,
 			deviceId: device.device_id,
+			serial: String(device.serial_number),
 			latitude: num(s.latitude),
 			longitude: num(s.longitude),
 			// Without an elevation no sea-level pressure can be computed; it is left empty, not guessed.

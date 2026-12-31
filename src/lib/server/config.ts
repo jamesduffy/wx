@@ -1,9 +1,22 @@
 // Server-only configuration. Read from process.env; never import from client code.
 const num = (v: string | undefined) => (v === undefined || v === '' ? null : Number(v));
 
+export type TempestSource = 'cloud' | 'local' | 'auto';
+
+const source = (v: string | undefined): TempestSource => (v === 'local' || v === 'auto' ? v : 'cloud');
+
 export const config = {
 	tempestToken: process.env.TEMPEST_TOKEN || null,
 	tempestStationId: num(process.env.TEMPEST_STATION_ID),
+	/** Where live readings come from: the cloud, the hub's UDP broadcasts, or local with cloud fallback. */
+	tempestSource: source(process.env.TEMPEST_SOURCE),
+	/** Sensor height above sea level in metres. Server-only: needed to correct local pressure. */
+	stationElevation: num(process.env.STATION_ELEVATION),
+	/** Optional sensor serial (ST-…) so other stations' broadcasts are ignored. Server-only. */
+	tempestSerial: process.env.TEMPEST_SERIAL || null,
+	/** Optional hub address; broadcasts from elsewhere are dropped. NAT can rewrite it. */
+	tempestHubIp: process.env.TEMPEST_HUB_IP || null,
+	udpPort: num(process.env.TEMPEST_UDP_PORT) ?? 50222,
 	purpleAirKey: process.env.PURPLEAIR_API_KEY || null,
 	purpleAirSensor: num(process.env.PURPLEAIR_SENSOR_INDEX),
 	latitude: num(process.env.STATION_LAT),
@@ -25,6 +38,7 @@ export const config = {
 	/** Show a sample alert in mock mode. */
 	mockAlert: process.env.MOCK_ALERT === '1',
 	get mock() {
-		return !this.tempestToken;
+		// Local sources are real data even without a token.
+		return !this.tempestToken && this.tempestSource === 'cloud';
 	}
 };

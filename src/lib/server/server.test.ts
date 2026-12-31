@@ -11,6 +11,9 @@ import { scrub } from './http';
 import { offsetLocation, PLACEHOLDER } from './location';
 import { dewPoint, feelsLike, seaLevelPressure, wetBulb } from './meteo';
 import { parseAlerts } from './nws';
+import { createSocket } from 'node:dgram';
+import { config } from './config';
+import { openUdp, parseUdp } from './udp';
 import { parseSensor } from './purpleair';
 import { liveResponse } from './sse';
 import { parseForecast, parseMessage, parseObservations, parseObsSt, parseStations } from './tempest';
@@ -321,4 +324,119 @@ describe('mock mode', () => {
 		expect(store.history('aqi', '24h').points.length).toBeGreaterThan(100);
 		expect(store.records().allTime.length).toBeGreaterThanOrEqual(7);
 	}, 60_000);
+});
+
+const udpRow = (seconds: number, over: Record<number, unknown> = {}) => {
+	const row: unknown[] = [seconds, 0.2, 1.5, 3, 200, 3, 1000, 18, 60, 9000, 2, 100, 0.5, 1, 12, 1, 2.6, 1];
+	for (const [i, v] of Object.entries(over)) row[Number(i)] = v;
+	return row;
+};
+const packet = (type: string, body: object, serial = 'ST-TEST0001') =>
+	JSON.stringify({ type, serial_number: serial, hub_sn: 'HB-TEST0001', ...body });
+const randomPort = () => 40000 + Math.floor(Math.random() * 20000);
+const sender = (port: number) => {
+	const socket = createSocket('udp4');
+	return {
+		send: (text: string) => new Promise((done) => socket.send(text, port, '127.0.0.1', done)),
+		close: () => socket.close()
+	};
+};
+
+describe('local broadcasts', () => {
+	const now = 1_700_000_000_000;
+	const s = now / 1000;
+
+	it('parses each documented message', () => {
+		expect(parseUdp(packet('obs_st', { obs: [udpRow(s)] }), now)).toMatchObject({ type: 'obs' });
+		expect(parseUdp(packet('rapid_wind', { ob: [s, 2.3, 128] }), now)).toMatchObject({ windAvg: 2.3, windDir: 128, time: now });
+		expect(parseUdp(packet('evt_precip', { evt: [s] }), now)).toMatchObject({ type: 'rainStart', time: now });
+		expect(parseUdp(packet('evt_strike', { evt: [s, 27, 3848] }), now)).toMatchObject({ type: 'strike', distance: 27 });
+		expect(parseUdp(packet('device_status', { timestamp: s, voltage: 2.6, rssi: -60, firmware_revision: 171 }), now))
+			.toMatchObject({ rssi: -60, voltage: 2.6, firmware: '171' });
+		expect(parseUdp(packet('hub_status', { firmware_revision: '35' }), now)).toMatchObject({ type: 'hubStatus' });
+	});
+
+	it('rejects malformed packets and blanks implausible values', () => {
+		for (const bad of ['', 'x', 'null', '[]', packet('obs_st', { obs: 'no' }), packet('obs_st', { obs: [[s, 1]] }),
+			packet('obs_st', { obs: [udpRow(s - 1e6)] }), packet('rapid_wind', { ob: [s, -1, 10] }),
+			packet('obs_st', { obs: [udpRow(s)] }, ''), packet('obs_air', {}), 'x'.repeat(5000)])
+			expect(parseUdp(bad, now)).toBeNull();
+		const m = parseUdp(packet('obs_st', { obs: [udpRow(s, { 7: 900, 8: 'wet' })] }), now);
+		expect(m?.type === 'obs' && [m.obs[0][7], m.obs[0][8], m.obs[0][6]]).toEqual([null, null, 1000]);
+	});
+
+	it('drops packets from any other address when a hub address is set', async () => {
+		for (const [from, expected] of [['192.0.2.1', 0], ['127.0.0.1', 1]] as const) {
+			const port = randomPort();
+			const heard: unknown[] = [];
+			const stopFiltered = openUdp(port, (m) => heard.push(m), from);
+			const out = sender(port);
+			await new Promise((r) => setTimeout(r, 50));
+			await out.send(packet('hub_status', {}));
+			await new Promise((r) => setTimeout(r, 100));
+			expect(heard.length).toBe(expected);
+			out.close();
+			stopFiltered();
+		}
+	});
+
+	it('counts one observation once, whatever each source stamps it', () => {
+		const t = Date.parse('2026-06-01T12:00:00Z');
+		for (const offset of [0, 60_000]) {
+			// local packets at :37, then the same two readings truncated or rounded up to the minute
+			const store = new Store(':memory:', TZ);
+			const local = [obs(t + 37_000, { rain: 1, strikes: 1 }), obs(t + 97_000, { rain: 1 })];
+			store.insertObs(local);
+			store.insertObs(local);
+			store.insertObs([obs(t + offset, { rain: 1, strikes: 1 }), obs(t + offset + 60_000, { rain: 1 })]);
+			expect(store.total('rain', t, t + HOUR)).toBe(2);
+			expect(store.total('strikes', t, t + HOUR)).toBe(1);
+			store.close();
+		}
+	});
+});
+
+describe('local mode without a token', () => {
+	const port = randomPort();
+	const dir = mkdtempSync(join(tmpdir(), 'wx-local-'));
+	const { mock: _, ...before } = { ...config };
+	afterAll(() => {
+		stopCollector();
+		Object.assign(config, before);
+		rmSync(dir, { recursive: true });
+	});
+
+	it('serves real readings only, from one station, without private values', async () => {
+		Object.assign(config, {
+			tempestToken: null, tempestSource: 'local', stationElevation: 123, tempestSerial: null, tempestHubIp: null,
+			udpPort: port, dataDir: dir, latitude: null, longitude: null, purpleAirKey: null
+		});
+		expect(config.mock).toBe(false);
+		await startCollector();
+		expect(getSnapshot()).toMatchObject({ current: null, forecast: null, air: null, mock: false });
+
+		const seconds = Math.floor(Date.now() / 1000);
+		const out = sender(port);
+		const strikes: unknown[] = [];
+		const onStrike = (e: unknown) => strikes.push(e);
+		bus.on('strike', onStrike);
+		await out.send(packet('obs_st', { obs: [udpRow(seconds)] }));
+		await out.send(packet('obs_st', { obs: [udpRow(seconds)] }));
+		await out.send(packet('obs_st', { obs: [udpRow(seconds, { 7: 40 })] }, 'ST-OTHER999'));
+		await out.send(packet('evt_strike', { evt: [seconds, 8, 1] }));
+		await out.send(packet('evt_strike', { evt: [seconds, 8, 1] }));
+		await out.send(packet('device_status', { timestamp: seconds, voltage: 2.6, rssi: -55, firmware_revision: 171 }));
+		await expect.poll(() => getStationInfo().signalRssi).toBe(-55);
+		out.close();
+		bus.off('strike', onStrike);
+
+		const snap = getSnapshot();
+		expect(strikes).toHaveLength(1);
+		expect(snap.current).toMatchObject({ airTemp: 18, rainToday: 0.5, strikesLastHour: 1 });
+		expect(snap.current!.pressure).toBeGreaterThan(1010);
+		expect(getStationInfo()).toMatchObject({ online: true, firmware: '171', batteryVolts: 2.6 });
+		expect(getPublicLocation()).toBeNull();
+		const published = JSON.stringify([snap, getStationInfo(), getStore()!.records(), getStore()!.history('pressure', '24h')]);
+		expect(published).not.toMatch(/ST-|HB-|elevation|stationPressure|1000[,}]/);
+	});
 });
