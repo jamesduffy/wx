@@ -69,7 +69,7 @@ export class Live {
 				this.moment = { kind: 'strike', at: v.time };
 				const c = this.snapshot?.current;
 				if (c) {
-					c.strikesLastHour += 1;
+					c.strikesLastHour = (c.strikesLastHour ?? 0) + 1;
 					c.lastStrikeTime = v.time;
 					c.lastStrikeDistance = v.distance;
 				}
@@ -97,6 +97,6 @@ export class Live {
 	get wind() {
 		const c = this.snapshot?.current;
 		if (this.rapid && (!c || this.rapid.time >= c.time)) return { speed: this.rapid.windAvg, dir: this.rapid.windDir };
-		return c ? { speed: c.windAvg, dir: c.windDir } : null;
+		return c && c.windAvg !== null && c.windDir !== null ? { speed: c.windAvg, dir: c.windDir } : null;
 	}
 }

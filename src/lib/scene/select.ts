@@ -29,7 +29,7 @@ function conditionFor(snapshot: Snapshot, now: number): Condition {
 			now - c.lastStrikeTime < STORM_RECENT_MS &&
 			(c.lastStrikeDistance ?? Infinity) <= STORM_NEAR_KM;
 		if (struck) return 'storm';
-		if (c.rainRate > 0 && condition !== 'storm' && condition !== 'snow') {
+		if (c.rainRate !== null && c.rainRate > 0 && condition !== 'storm' && condition !== 'snow') {
 			condition = c.rainRate < DOWNPOUR_MMH ? 'drizzle' : 'rain';
 		}
 	}
@@ -66,11 +66,12 @@ export function sceneFor(snapshot: Snapshot, now: number = snapshot.generatedAt)
 		if ((snapshot.air?.aqi ?? 0) > POOR_AQI) return indoors('poor-air');
 		if (night) return look('night', 'window', 'asleep');
 		if (condition === 'snow') return look('snow', 'lawn', 'trail', 'sweater');
-		if (c && c.feelsLike < COLD_C) return look('cold', 'trail', 'trail', 'sweater');
-		if (c && c.feelsLike >= HOT_C && sunny) return look('hot', 'lawn', 'grass-flop', 'sunglasses');
-		if (c && (c.windAvg >= BREEZY_AVG || c.windGust >= BREEZY_GUST)) return look('breezy', 'trail', 'trail');
+		const feels = c ? (c.feelsLike ?? c.airTemp) : null;
+		if (feels !== null && feels < COLD_C) return look('cold', 'trail', 'trail', 'sweater');
+		if (feels !== null && feels >= HOT_C && sunny) return look('hot', 'lawn', 'grass-flop', 'sunglasses');
+		if (c && ((c.windAvg ?? 0) >= BREEZY_AVG || (c.windGust ?? 0) >= BREEZY_GUST)) return look('breezy', 'trail', 'trail');
 		if (condition === 'fog') return look('fog', 'trail', 'trail');
-		if (c && c.airTemp < COOL_C && c.humidity < DRY_HUMIDITY) return look('cool', 'trail', 'trail');
+		if (c && c.airTemp < COOL_C && c.humidity !== null && c.humidity < DRY_HUMIDITY) return look('cool', 'trail', 'trail');
 		return look('nice', 'lawn', 'grass-flop');
 	};
 

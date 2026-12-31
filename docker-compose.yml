@@ -11,9 +11,38 @@ services:
     ports:
       - "${APP_BIND:-0.0.0.0}:${APP_PORT:-3000}:3000"
     environment:
-      # cloud by default. local/auto need the hub's LAN broadcasts, which bridge
-      # networking does not receive: use docker-compose.local.yml for those.
-      TEMPEST_SOURCE: "${TEMPEST_SOURCE:-cloud}"
+      # ha (recommended): read from Home Assistant. cloud: the Tempest API. For the
+      # hub's UDP broadcasts use docker-compose.local.yml; bridge networking misses them.
+      TEMPEST_SOURCE: "${TEMPEST_SOURCE:-ha}"
+      HA_URL: "${HA_URL:-}"
+      HA_TOKEN: "${HA_TOKEN:-}"
+      HA_WEATHER_ENTITY: "${HA_WEATHER_ENTITY:-}"
+      # Optional overrides of the automatically detected entities.
+      HA_ENTITY_AIR_TEMP: "${HA_ENTITY_AIR_TEMP:-}"
+      HA_ENTITY_HUMIDITY: "${HA_ENTITY_HUMIDITY:-}"
+      HA_ENTITY_PRESSURE: "${HA_ENTITY_PRESSURE:-}"
+      HA_ENTITY_STATION_PRESSURE: "${HA_ENTITY_STATION_PRESSURE:-}"
+      HA_ENTITY_WIND_AVG: "${HA_ENTITY_WIND_AVG:-}"
+      HA_ENTITY_WIND_GUST: "${HA_ENTITY_WIND_GUST:-}"
+      HA_ENTITY_WIND_LULL: "${HA_ENTITY_WIND_LULL:-}"
+      HA_ENTITY_WIND_DIR: "${HA_ENTITY_WIND_DIR:-}"
+      HA_ENTITY_WIND_RAPID: "${HA_ENTITY_WIND_RAPID:-}"
+      HA_ENTITY_WIND_RAPID_DIR: "${HA_ENTITY_WIND_RAPID_DIR:-}"
+      HA_ENTITY_RAIN_MINUTE: "${HA_ENTITY_RAIN_MINUTE:-}"
+      HA_ENTITY_RAIN_RATE: "${HA_ENTITY_RAIN_RATE:-}"
+      HA_ENTITY_RAIN_TODAY: "${HA_ENTITY_RAIN_TODAY:-}"
+      HA_ENTITY_RAIN_YESTERDAY: "${HA_ENTITY_RAIN_YESTERDAY:-}"
+      HA_ENTITY_UV: "${HA_ENTITY_UV:-}"
+      HA_ENTITY_SOLAR_RADIATION: "${HA_ENTITY_SOLAR_RADIATION:-}"
+      HA_ENTITY_ILLUMINANCE: "${HA_ENTITY_ILLUMINANCE:-}"
+      HA_ENTITY_STRIKE_COUNT: "${HA_ENTITY_STRIKE_COUNT:-}"
+      HA_ENTITY_STRIKES_LAST_HOUR: "${HA_ENTITY_STRIKES_LAST_HOUR:-}"
+      HA_ENTITY_STRIKE_DISTANCE: "${HA_ENTITY_STRIKE_DISTANCE:-}"
+      HA_ENTITY_STRIKE_TIME: "${HA_ENTITY_STRIKE_TIME:-}"
+      HA_ENTITY_BATTERY: "${HA_ENTITY_BATTERY:-}"
+      HA_ENTITY_RSSI: "${HA_ENTITY_RSSI:-}"
+      HA_ENTITY_AQI: "${HA_ENTITY_AQI:-}"
+      HA_ENTITY_PM25: "${HA_ENTITY_PM25:-}"
       TEMPEST_SERIAL: "${TEMPEST_SERIAL:-}"
       TEMPEST_HUB_IP: "${TEMPEST_HUB_IP:-}"
       STATION_ELEVATION: "${STATION_ELEVATION:-}"

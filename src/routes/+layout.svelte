@@ -67,8 +67,14 @@
 
 	<footer>
 		<p>
-			Weather from our <a href="https://tempest.earth/">WeatherFlow Tempest</a> station. Forecast powered by
-			<a href="https://weatherflow.com/">Tempest / WeatherFlow</a>.
+			Weather from our <a href="https://tempest.earth/">WeatherFlow Tempest</a> station.
+			{#if live.snapshot?.forecast}
+				{#if live.snapshot.forecast.attribution}
+					Forecast: {live.snapshot.forecast.attribution}
+				{:else}
+					Forecast powered by <a href="https://weatherflow.com/">Tempest / WeatherFlow</a>.
+				{/if}
+			{/if}
 		</p>
 		<p>
 			Air quality: <a href="https://www2.purpleair.com/">PurpleAir</a> (EPA-corrected). Alerts:

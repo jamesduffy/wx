@@ -54,19 +54,19 @@
 		if (!c) return [];
 		switch (data.tile) {
 			case 'temperature':
-				return [['Now', deg(c.airTemp, u)], ['Feels like', deg(c.feelsLike, u)], ['Wet bulb', deg(c.wetBulb, u)], ['Delta T', `${num(u === 'us' ? c.deltaT * 1.8 : c.deltaT, 1)}°`], ['Air density', `${num(c.airDensity, 3)} kg/m³`]];
+				return [['Now', deg(c.airTemp, u)], ['Feels like', deg(c.feelsLike, u)], ['Wet bulb', deg(c.wetBulb, u)], ['Delta T', c.deltaT === null ? '—' : `${num(u === 'us' ? c.deltaT * 1.8 : c.deltaT, 1)}°`], ['Air density', `${num(c.airDensity, 3)} kg/m³`]];
 			case 'wind': {
-				const w = live.wind!;
-				return [['Now', withUnit(w.speed, 'speed', u)], ['Direction', `${compass(w.dir)} (${num(w.dir)}°)`], ['Average', withUnit(c.windAvg, 'speed', u)], ['Gust', withUnit(c.windGust, 'speed', u)], ['Lull', withUnit(c.windLull, 'speed', u)]];
+				const w = live.wind;
+				return [['Now', withUnit(w?.speed, 'speed', u)], ['Direction', w ? `${compass(w.dir)} (${num(w.dir)}°)` : '—'], ['Average', withUnit(c.windAvg, 'speed', u)], ['Gust', withUnit(c.windGust, 'speed', u)], ['Lull', withUnit(c.windLull, 'speed', u)]];
 			}
 			case 'rain':
 				return [['Today', withUnit(c.rainToday, 'rain', u)], ['Yesterday', withUnit(c.rainYesterday, 'rain', u)], ['Rate', withUnit(c.rainRate, 'rainRate', u)]];
 			case 'humidity':
-				return [['Humidity', `${num(c.humidity)}%`], ['Dew point', deg(c.dewPoint, u)], ['Wet bulb', deg(c.wetBulb, u)], ['Delta T', `${num(u === 'us' ? c.deltaT * 1.8 : c.deltaT, 1)}°`]];
+				return [['Humidity', c.humidity === null ? '—' : `${num(c.humidity)}%`], ['Dew point', deg(c.dewPoint, u)], ['Wet bulb', deg(c.wetBulb, u)], ['Delta T', c.deltaT === null ? '—' : `${num(u === 'us' ? c.deltaT * 1.8 : c.deltaT, 1)}°`]];
 			case 'pressure':
-				return [['Sea level', withUnit(c.pressure, 'pressure', u)], ['Trend', c.pressureTrend], ['Air density', `${num(c.airDensity, 3)} kg/m³`]];
+				return [['Sea level', withUnit(c.pressure, 'pressure', u)], ['Trend', c.pressureTrend ?? '—'], ['Air density', `${num(c.airDensity, 3)} kg/m³`]];
 			case 'uv':
-				return [['UV index', `${num(c.uv, 1)} (${uvLabel(c.uv)})`], ['Solar radiation', `${num(c.solarRadiation)} W/m²`], ['Brightness', `${Math.round(c.illuminance).toLocaleString('en-US')} lux`]];
+				return [['UV index', c.uv === null ? '—' : `${num(c.uv, 1)} (${uvLabel(c.uv)})`], ['Solar radiation', `${num(c.solarRadiation)} W/m²`], ['Brightness', c.illuminance === null ? '—' : `${Math.round(c.illuminance).toLocaleString('en-US')} lux`]];
 			case 'lightning':
 				return [['Last hour', num(c.strikesLastHour)], ['Last strike', c.lastStrikeTime ? fmtDateTime(c.lastStrikeTime, tz) : 'None recorded'], ['Distance', withUnit(c.lastStrikeDistance, 'distance', u)]];
 			default:

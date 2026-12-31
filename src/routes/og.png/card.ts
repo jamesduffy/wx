@@ -56,7 +56,10 @@ export function cardSvg(snapshot: Snapshot | null, sceneSvg: string, dayPart: Da
 		lines.push(
 			text(330, 220, f(current.airTemp), 600),
 			text(410, 46, condition ? CONDITIONS[condition] : 'Right now', 600),
-			text(466, 30, `Feels like ${f(current.feelsLike)}${today ? `  ·  High ${f(today.high)}  Low ${f(today.low)}` : ''}`),
+			text(466, 30, [
+				current.feelsLike === null ? '' : `Feels like ${f(current.feelsLike)}`,
+				today ? `High ${f(today.high)}  Low ${f(today.low)}` : ''
+			].filter(Boolean).join('  ·  ')),
 			text(562, 24, `wx.duffy.xyz  ·  ${snapshot.mock ? 'sample data' : `as of ${time}`}`, 400, 0.85)
 		);
 	} else {

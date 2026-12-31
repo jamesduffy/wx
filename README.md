@@ -1,6 +1,6 @@
 # duffy-wx
 
-Duffy WX: the public site at [wx.duffy.xyz](https://wx.duffy.xyz), fed by a Tempest weather station, with air quality from PurpleAir and alerts from the National Weather Service.
+Duffy WX: the public site at [wx.duffy.xyz](https://wx.duffy.xyz), fed by a Tempest weather station through Home Assistant, with air quality from PurpleAir and alerts from the National Weather Service.
 
 SvelteKit (adapter-node), TypeScript and SQLite (`node:sqlite`), shipped as one Docker image. The design is described in [docs/PLAN.md](docs/PLAN.md).
 
@@ -29,15 +29,18 @@ Keep values that contain spaces quoted. To run the production build locally: `np
 
 | Variable | Purpose | Default |
 |---|---|---|
-| `TEMPEST_TOKEN` | Tempest personal access token. Empty means mock mode | none |
+| `TEMPEST_SOURCE` | `ha`, `cloud`, `local` or `auto` | `ha` in `docker-compose.yml`, `auto` in the local stack, else `cloud` |
+| `HA_URL`, `HA_TOKEN` | Home Assistant address and long-lived access token | none |
+| `HA_WEATHER_ENTITY` | Forecast entity | WeatherFlow's, else the first `weather.*` |
+| `HA_ENTITY_<FIELD>` | Override a detected sensor ([fields](#entities)) | detected |
+| `TEMPEST_TOKEN` | Tempest personal access token, for `cloud` and `auto`. In `cloud` mode, empty means mock data | none |
 | `TEMPEST_STATION_ID` | Numeric station ID | none |
 | `PURPLEAIR_API_KEY` | PurpleAir read key | none |
 | `PURPLEAIR_SENSOR_INDEX` | Numeric sensor index | none |
 | `STATION_LAT`, `STATION_LON` | Station position, server-side only | none |
-| `TEMPEST_SOURCE` | `cloud`, `local` or `auto` ([local data](#local-data-from-the-hub)) | `cloud` |
 | `TEMPEST_SERIAL` | Only listen to this device serial number (local data) | any |
 | `TEMPEST_HUB_IP` | Only accept broadcasts from this hub address | any |
-| `STATION_ELEVATION` | Metres above sea level, for pressure from local readings | none |
+| `STATION_ELEVATION` | Metres above sea level, for when only station pressure is available | none |
 | `TZ` | Station time zone | `America/Los_Angeles` |
 | `DATA_DIR` | Database directory (`/data` in the container) | `./data` |
 | `SITE_URL` | Public URL used in links | `https://wx.duffy.xyz` |
@@ -48,7 +51,30 @@ Keep values that contain spaces quoted. To run the production build locally: `np
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | Web push keys | none |
 | `VAPID_SUBJECT` | Web push contact, an `https:` or `mailto:` URL | `https://wx.duffy.xyz` |
 
+### Home Assistant (recommended)
+
+The app reads your station's sensors, forecast and history from Home Assistant over its WebSocket API. In this mode it does not contact the Tempest cloud or listen for broadcasts.
+
+1. Add the **WeatherFlow** (local) and/or **WeatherFlow Cloud** integration in Home Assistant. Using both gives the most complete data: the local one is quicker, the cloud one adds the forecast and sea-level pressure.
+2. Create a dedicated user: Settings, People, Users, Add user. Leave **Administrator** off. Home Assistant has no read-only token, so this user could still control devices; the app itself only reads.
+3. Sign in as that user, open the profile (the user name at the bottom of the sidebar), then Security, **Long-lived access tokens**, Create token. It is shown once.
+4. Set `TEMPEST_SOURCE=ha`, `HA_URL` (e.g. `http://<docker-host>:8123`) and `HA_TOKEN`. Also set `STATION_LAT` and `STATION_LON`, which Home Assistant mode cannot look up.
+
+If the token is rejected, the app logs it and waits 30 minutes before retrying; restart the container after fixing it.
+
+#### Entities
+
+Sensors from the two integrations are detected automatically. The log lists what was matched and what was not. Current conditions are withheld until temperature, humidity, pressure, wind (average, gust, lull, direction), UV, solar radiation, illuminance and rain are all available, so enable any of those that are disabled in Home Assistant. Without a sea-level pressure sensor, set `STATION_ELEVATION`. If you have more than one station, `TEMPEST_SERIAL` (local) and `TEMPEST_STATION_ID` (cloud) choose which.
+
+To override a sensor, set `HA_ENTITY_<FIELD>` to its entity ID, where `<FIELD>` is one of: `AIR_TEMP`, `HUMIDITY`, `PRESSURE`, `STATION_PRESSURE`, `WIND_AVG`, `WIND_GUST`, `WIND_LULL`, `WIND_DIR`, `WIND_RAPID`, `WIND_RAPID_DIR`, `RAIN_MINUTE`, `RAIN_RATE`, `RAIN_TODAY`, `RAIN_YESTERDAY`, `UV`, `SOLAR_RADIATION`, `ILLUMINANCE`, `STRIKE_COUNT`, `STRIKES_LAST_HOUR`, `STRIKE_DISTANCE`, `STRIKE_TIME`, `BATTERY`, `RSSI`, `AQI`, `PM25`.
+
+For air quality from Home Assistant, set `HA_ENTITY_PM25` (and optionally `HA_ENTITY_AQI`); this replaces PurpleAir. The PM2.5 value is used as is, so apply any correction in Home Assistant.
+
+History comes from the recorder's long-term statistics, from `BACKFILL_START` if set.
+
 ### Tempest token and station ID
+
+Needed for `cloud` and `auto` modes.
 
 1. Sign in at [tempestwx.com](https://tempestwx.com).
 2. Open Settings, then Data Authorizations, and create a token.
@@ -82,7 +108,7 @@ After the first publish, open the package settings on GitHub and check that its 
 ### Portainer
 
 1. Stacks, Add stack. Use the **Repository** option pointing at this repo with compose path `docker-compose.yml`, or paste the file into the web editor.
-2. Add environment variables from [.env.example](.env.example). At minimum: the Tempest values, `STATION_LAT` and `STATION_LON`. Set `APP_PORT` if 3000 is taken. Do not set `DATA_DIR`; the stack fixes it to `/data`.
+2. Add environment variables from [.env.example](.env.example). At minimum: `HA_URL`, `HA_TOKEN`, `STATION_LAT` and `STATION_LON`. Set `APP_PORT` if 3000 is taken. Do not set `DATA_DIR`; the stack fixes it to `/data`.
 3. Deploy. The app should report **healthy** (it is checked on `/api/health`).
 
 To update, choose **Pull and redeploy** (with re-pull image enabled), or turn on stack polling. To roll back, set `IMAGE_TAG` to an earlier `sha-<commit>`.
@@ -97,11 +123,12 @@ Alternatively, if `cloudflared` is a container on the same host, it can join the
 
 ### Local data from the hub
 
-The app can read the Tempest hub's UDP broadcasts on port 50222 directly from the LAN. Set `TEMPEST_SOURCE` to `local`, or `auto` to fall back to the cloud. Keep the Tempest token and station ID set: the forecast and history still come from the cloud. Set `STATION_ELEVATION` (metres) so pressure can be computed.
+An alternative to Home Assistant. The app can read the Tempest hub's UDP broadcasts on port 50222 directly from the LAN. Set `TEMPEST_SOURCE` to `local`, or `auto` to fall back to the cloud. Keep the Tempest token and station ID set: the forecast and history still come from the cloud. Set `STATION_ELEVATION` (metres) so pressure can be computed.
 
 Docker's bridge network does not receive LAN broadcasts, so deploy [docker-compose.local.yml](docker-compose.local.yml) instead of `docker-compose.yml`: paste it into the Portainer web editor, or run `docker compose -f docker-compose.local.yml up -d`. It uses the same data volume, so remove the other stack first.
 
 - The Docker host must run **Linux** and be on the **same LAN/VLAN** as the hub. Docker Desktop on macOS or Windows will not receive the broadcasts.
+- Only use this if nothing else on the host needs UDP 50222. Other listeners, such as weewx or Home Assistant's WeatherFlow integration, can clash with it (`bind EADDRINUSE` in the log, or missing data).
 - If the host has a firewall, allow inbound UDP 50222 from the LAN, and TCP `APP_PORT` from wherever the tunnel connects.
 - The web server listens directly on the host. Point the tunnel at `http://<docker-host>:3000` (your `APP_PORT`). `APP_BIND` sets the listen address: if `cloudflared` runs on the same host outside Docker, or with host networking, use `127.0.0.1` and point it at `http://localhost:3000`.
 
@@ -136,11 +163,11 @@ Keep copies somewhere other than the Docker host. Backups include push subscript
 
 This repository and its image are public. The site is too.
 
-- Tokens, real coordinates and the PurpleAir sensor index live only in environment variables on the server. The sensor index matters because PurpleAir's public map shows where a sensor is.
+- Tokens (including the Home Assistant one), real coordinates and the PurpleAir sensor index live only in environment variables on the server. The sensor index matters because PurpleAir's public map shows where a sensor is.
 - The public map shows an approximate circle with a fixed, offset center, at a capped zoom.
 - Public API responses are built from an allow-list of fields.
 - Push notifications store only the subscription and the chosen alert types.
 - Never commit `.env`, real coordinates (including in tests or fixtures) or photos. `source_poppy_photos/` is excluded from both git and the Docker build.
 - Keep GitHub secret scanning and push protection on.
 
-Weather data comes from the station through the Tempest (WeatherFlow) cloud; check its terms and required attribution before launch.
+Weather data comes from the station through Tempest (WeatherFlow), directly or via Home Assistant; check its terms and required attribution before launch.

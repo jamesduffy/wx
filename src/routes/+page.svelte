@@ -52,7 +52,7 @@
 			<h1 class="sr-only">Weather right now</h1>
 			{#if c}
 				<a class="temp" href="/detail/temperature">{deg(c.airTemp, u)}<span class="sr-only"> Temperature details</span></a>
-				<p class="cond">{condition}{condition ? ' · ' : ''}Feels like {deg(c.feelsLike, u)}</p>
+				<p class="cond">{condition}{condition && c.feelsLike !== null ? ' · ' : ''}{c.feelsLike !== null ? `Feels like ${deg(c.feelsLike, u)}` : ''}</p>
 				{#if today}<p>High {deg(today.high, u)} · Low {deg(today.low, u)}</p>{/if}
 				<p class="updated">
 					<span class={["dot", live.connected && !stale && "on"]} aria-hidden="true"></span>
@@ -96,12 +96,12 @@
 			<Tile title="Rain" href="/detail/rain">
 				<span class="big">{withUnit(c?.rainToday, 'rain', u)}</span>
 				<span class="muted">today</span>
-				<span>{c && c.rainRate > 0 ? `Falling at ${withUnit(c.rainRate, 'rainRate', u)}` : 'Not raining'}</span>
+				<span>{c?.rainRate == null ? '' : c.rainRate > 0 ? `Falling at ${withUnit(c.rainRate, 'rainRate', u)}` : 'Not raining'}</span>
 				<span class="muted">Yesterday {withUnit(c?.rainYesterday, 'rain', u)}</span>
 			</Tile>
 
 			<Tile title="Humidity" href="/detail/humidity">
-				<span class="big">{num(c?.humidity)}%</span>
+				<span class="big">{num(c?.humidity)}{c?.humidity == null ? '' : '%'}</span>
 				<span class="meter"><i style:width="{c?.humidity ?? 0}%"></i></span>
 				<span class="muted">Dew point {deg(c?.dewPoint, u)}</span>
 			</Tile>
@@ -109,14 +109,14 @@
 			<Tile title="Pressure" href="/detail/pressure">
 				<span class="big">{val(c?.pressure, 'pressure', u)}</span>
 				<span class="muted">{unitLabel[u].pressure}</span>
-				{#if c}
+				{#if c?.pressureTrend}
 					<span><span aria-hidden="true">{{ rising: '↗', steady: '→', falling: '↘' }[c.pressureTrend]}</span> {c.pressureTrend[0].toUpperCase() + c.pressureTrend.slice(1)}</span>
 				{/if}
 			</Tile>
 
 			<Tile title="UV and solar" href="/detail/uv">
 				<span class="big">{num(c?.uv, 1)}</span>
-				<span>{c ? uvLabel(c.uv) : ''}</span>
+				<span>{c?.uv == null ? '' : uvLabel(c.uv)}</span>
 				<span class="meter uv"><i style:width="{Math.min(100, ((c?.uv ?? 0) / 11) * 100)}%"></i></span>
 				<span class="muted">{num(c?.solarRadiation)} W/m²</span>
 			</Tile>

@@ -6,6 +6,7 @@ import { aqiCategory } from './aqi';
 import { bus } from './bus';
 import { config } from './config';
 import { Store, type Obs } from './db';
+import { startHa, type Extras, type HaSink } from './ha';
 import { HttpError, warn } from './http';
 import { airDensity, dewPoint, feelsLike, wetBulb } from './meteo';
 import { mockAir, mockAlerts, mockForecast, mockHistory, mockObs, mockWeather } from './mock';
@@ -35,6 +36,7 @@ interface State {
 	location: PublicLocation | null;
 	liveStrikes: { time: number; distance: number }[];
 	local: LocalState;
+	extras: Extras;
 	stops: (() => void)[];
 	started: Promise<void> | null;
 }
@@ -55,7 +57,7 @@ const noLocal = (): LocalState => ({ elevation: null, serial: null, lastObs: 0, 
 const globals = globalThis as typeof globalThis & { __wxCollector?: State };
 const state: State = (globals.__wxCollector ??= {
 	store: null, station: null, latest: null, forecast: null, air: null, alerts: [], alertsFetched: 0,
-	location: null, liveStrikes: [], local: noLocal(), stops: [], started: null
+	location: null, liveStrikes: [], local: noLocal(), extras: {}, stops: [], started: null
 });
 
 export function getStore(): Store | null {
@@ -90,69 +92,63 @@ const CORE_FILL = HOUR;
 const OTHER_FILL = 7 * DAY;
 
 /**
- * The published reading. A value missing from `obs` is the last one the sensor reported; if there
- * is none recent enough the whole reading is withheld rather than showing a made-up number.
+ * The published reading. A value missing from `obs` is the last one the sensor reported, or null
+ * if there is none recent enough; without an air temperature there is no reading at all.
  * Derived values use sea-level pressure only, so station pressure (and so elevation) stays private.
  */
-export function currentFrom(obs: Obs, store: Store): Current | null {
+export function currentFrom(obs: Obs, store: Store, extras: Extras = state.extras): Current | null {
 	const tz = store.timeZone;
 	const today = dayStart(obs.time, tz);
 	const value = (column: keyof Obs, maxAge = OTHER_FILL): number | null =>
 		obs[column] ?? store.recent(column, obs.time, maxAge)?.value ?? null;
 
 	const temp = value('airTemp', CORE_FILL);
+	if (temp === null) return null;
 	const humidity = value('humidity', CORE_FILL);
 	const pressure = value('pressure', CORE_FILL);
 	const windAvg = value('windAvg');
-	const windGust = value('windGust');
-	const windLull = value('windLull');
-	const windDir = value('windDir');
-	const uv = value('uv');
-	const solarRadiation = value('solarRadiation');
-	const illuminance = value('illuminance');
 	const rain = obs.rain !== null
 		? { value: obs.rain, intervalMin: obs.intervalMin || 1 }
 		: store.recent('rain', obs.time, CORE_FILL);
-	if (temp === null || humidity === null || pressure === null || windAvg === null || windGust === null
-		|| windLull === null || windDir === null || uv === null || solarRadiation === null
-		|| illuminance === null || rain === null) return null;
 
-	const before = store.pressureNear(obs.time - 3 * HOUR);
-	const change = before === null ? 0 : pressure - before;
+	const before = pressure === null ? null : store.pressureNear(obs.time - 3 * HOUR);
+	const change = pressure === null || before === null ? 0 : pressure - before;
 	// Rounded inputs, so derived values are functions of published numbers only.
 	const t = round(temp);
-	const rh = round(humidity, 0);
-	const p = round(pressure);
-	const wet = wetBulb(t, rh, p);
+	const rh = humidity === null ? null : round(humidity, 0);
+	const p = pressure === null ? null : round(pressure);
+	const wet = rh === null || p === null ? null : wetBulb(t, rh, p);
 	const now = Date.now();
 	state.liveStrikes = state.liveStrikes.filter((s) => s.time > now - HOUR);
 	const stored = store.lastStrike();
 	const live = state.liveStrikes.at(-1);
 	const strike = live && (!stored || live.time > stored.time) ? live : stored;
+	const counted = store.total('strikes', now - HOUR, now + MINUTE);
 	return roundCurrent({
 		time: obs.time,
 		airTemp: t,
-		feelsLike: feelsLike(t, rh, windAvg),
+		feelsLike: rh === null || windAvg === null ? null : feelsLike(t, rh, windAvg),
 		humidity: rh,
-		dewPoint: dewPoint(t, rh),
+		dewPoint: rh === null ? null : dewPoint(t, rh),
 		wetBulb: wet,
-		deltaT: t - round(wet),
-		airDensity: airDensity(t, p),
+		deltaT: wet === null ? null : t - round(wet),
+		airDensity: p === null ? null : airDensity(t, p),
 		pressure: p,
-		pressureTrend: change > 1 ? 'rising' : change < -1 ? 'falling' : 'steady',
+		pressureTrend: p === null ? null : change > 1 ? 'rising' : change < -1 ? 'falling' : 'steady',
 		windAvg,
-		windGust,
-		windLull,
-		windDir,
-		rainRate: (rain.value * 60) / rain.intervalMin,
-		rainToday: store.total('rain', today, addDays(today, 1, tz)),
-		rainYesterday: store.total('rain', addDays(today, -1, tz), today),
-		uv,
-		solarRadiation,
-		illuminance,
-		strikesLastHour: Math.max(store.total('strikes', now - HOUR, now + MINUTE), state.liveStrikes.length),
-		lastStrikeTime: strike?.time ?? null,
-		lastStrikeDistance: strike?.distance ?? null
+		windGust: value('windGust'),
+		windLull: value('windLull'),
+		windDir: value('windDir'),
+		rainRate: extras.rainRate ?? (rain === null ? null : (rain.value * 60) / rain.intervalMin),
+		rainToday: extras.rainToday ?? store.total('rain', today, addDays(today, 1, tz)),
+		rainYesterday: extras.rainYesterday ?? store.total('rain', addDays(today, -1, tz), today),
+		uv: value('uv'),
+		solarRadiation: value('solarRadiation'),
+		illuminance: value('illuminance'),
+		strikesLastHour: extras.strikesLastHour
+			?? (counted === null && !state.liveStrikes.length ? null : Math.max(counted ?? 0, state.liveStrikes.length)),
+		lastStrikeTime: extras.lastStrikeTime ?? strike?.time ?? null,
+		lastStrikeDistance: extras.lastStrikeDistance ?? strike?.distance ?? null
 	});
 }
 
@@ -425,9 +421,29 @@ function startCloud(api: TempestRest) {
 	void connect();
 }
 
+const haSink: HaSink = {
+	observe(obs, extras) {
+		state.extras = extras;
+		ingest([obs]);
+	},
+	wind: emitWind,
+	strike: emitStrike,
+	rainStart: emitRainStart,
+	forecast(forecast) {
+		setForecast(forecast);
+		state.store!.setMeta('forecast', JSON.stringify(forecast));
+	},
+	air: setAir,
+	status(rssi, voltage) {
+		state.local.status = { at: Date.now(), rssi, voltage, firmware: null };
+	}
+};
+
 async function startLive() {
 	const store = (state.store = new Store(join(config.dataDir, 'wx.db'), config.timeZone));
-	const token = config.tempestToken;
+	const ha = config.tempestSource === 'ha';
+	// Home Assistant mode never talks to the Tempest cloud or listens for broadcasts.
+	const token = ha ? null : config.tempestToken;
 
 	// Serve the last known data immediately after a restart.
 	state.latest = store.latestObs();
@@ -439,14 +455,22 @@ async function startLive() {
 	};
 	state.location = cached('publicLocation');
 	// Without a token there is no way to refresh a forecast, so an old one is not shown.
-	state.forecast = token ? cached('forecast') : null;
+	state.forecast = token || ha ? cached('forecast') : null;
 	if (token) Object.assign(state.local, cached('device'));
 
 	updateLocation(null);
 	// Without a token, `auto` has nothing to fall back to and behaves as `local`.
-	if (config.tempestSource !== 'cloud') {
+	if (ha) {
+		if (config.haUrl && config.haToken) {
+			try {
+				state.stops.push(startHa(config.haUrl, config.haToken, store, haSink));
+			} catch {
+				console.warn('[wx] HA_URL is not a valid URL: no Home Assistant data');
+			}
+		} else console.warn('[wx] TEMPEST_SOURCE=ha needs HA_URL and HA_TOKEN: no data until both are set');
+	} else if (config.tempestSource !== 'cloud') {
 		if (!token && config.stationElevation === null)
-			console.warn('[wx] STATION_ELEVATION is not set: local readings are withheld until it is');
+			console.warn('[wx] STATION_ELEVATION is not set: pressure is not shown until it is');
 		state.stops.push(openUdp(config.udpPort, onLocal, config.tempestHubIp));
 	}
 	if (token) startCloud(new TempestRest(token));
@@ -464,7 +488,10 @@ async function startLive() {
 	});
 
 	const { purpleAirKey: key, purpleAirSensor: sensor } = config;
-	if (key && sensor !== null)
+	// Home Assistant air quality entities, when named, replace PurpleAir.
+	const haAir = ha && (config.haEntities.PM25 || config.haEntities.AQI);
+	if (haAir && !config.haEntities.PM25) console.warn('[wx] HA_ENTITY_AQI also needs HA_ENTITY_PM25');
+	if (!haAir && key && sensor !== null)
 		every(10 * MINUTE, 'purpleair', async () => {
 			const reading = await fetchAir(key, sensor);
 			if (reading) setAir(reading);
@@ -498,6 +525,6 @@ export function stopCollector() {
 	state.store?.close();
 	Object.assign(state, {
 		store: null, station: null, latest: null, forecast: null, air: null, alerts: [],
-		alertsFetched: 0, location: null, liveStrikes: [], local: noLocal(), started: null
+		alertsFetched: 0, location: null, liveStrikes: [], local: noLocal(), extras: {}, started: null
 	});
 }

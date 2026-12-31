@@ -1,9 +1,10 @@
-# Portainer stack / docker compose for wx.duffy.xyz using the Tempest hub's local UDP
-# broadcasts (port 50222). Use this INSTEAD OF docker-compose.yml, not alongside it; both
+# Alternative stack for wx.duffy.xyz that reads the Tempest hub's local UDP broadcasts
+# (port 50222) directly. The recommended setup is Home Assistant: docker-compose.yml. Use this INSTEAD OF docker-compose.yml, not alongside it; both
 # use the same data volume. Self-contained, so it can be pasted into Portainer's web editor.
 # No proxy or tunnel is included: point yours at http://<docker-host>:<APP_PORT>.
 #
-# Requires a Linux Docker host on the same LAN/VLAN as the hub. It does not work with
+# Another listener on UDP 50222 on this host (weewx, for example) can clash with it
+# ("bind EADDRINUSE"). Requires a Linux Docker host on the same LAN/VLAN as the hub. It does not work with
 # Docker Desktop on macOS or Windows, where "host" is a virtual machine.
 name: duffy-wx
 

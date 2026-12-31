@@ -1,9 +1,9 @@
 // Server-only configuration. Read from process.env; never import from client code.
 const num = (v: string | undefined) => (v === undefined || v === '' ? null : Number(v));
 
-export type TempestSource = 'cloud' | 'local' | 'auto';
+export type TempestSource = 'cloud' | 'local' | 'auto' | 'ha';
 
-const source = (v: string | undefined): TempestSource => (v === 'local' || v === 'auto' ? v : 'cloud');
+const source = (v: string | undefined): TempestSource => (v === 'local' || v === 'auto' || v === 'ha' ? v : 'cloud');
 
 export const config = {
 	tempestToken: process.env.TEMPEST_TOKEN || null,
@@ -17,6 +17,14 @@ export const config = {
 	/** Optional hub address; broadcasts from elsewhere are dropped. NAT can rewrite it. */
 	tempestHubIp: process.env.TEMPEST_HUB_IP || null,
 	udpPort: num(process.env.TEMPEST_UDP_PORT) ?? 50222,
+	/** Home Assistant (TEMPEST_SOURCE=ha). The token is a long-lived access token. Server-only. */
+	haUrl: process.env.HA_URL || null,
+	haToken: process.env.HA_TOKEN || null,
+	haWeatherEntity: process.env.HA_WEATHER_ENTITY || null,
+	/** HA_ENTITY_<FIELD>=sensor.x overrides, keyed by <FIELD>. */
+	haEntities: Object.fromEntries(Object.entries(process.env)
+		.filter(([k, v]) => k.startsWith('HA_ENTITY_') && v)
+		.map(([k, v]) => [k.slice('HA_ENTITY_'.length), v])) as Partial<Record<string, string>>,
 	purpleAirKey: process.env.PURPLEAIR_API_KEY || null,
 	purpleAirSensor: num(process.env.PURPLEAIR_SENSOR_INDEX),
 	latitude: num(process.env.STATION_LAT),

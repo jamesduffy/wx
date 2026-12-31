@@ -95,7 +95,7 @@ export class Decider {
 	onCurrent(c: Current, now: number): Notice[] {
 		if (now - c.time > STALE) return [];
 		const out: Notice[] = [];
-		if (this.wind.update(c.windGust >= LIMITS.gustMs, c.windGust < LIMITS.gustMs * 0.7)) {
+		if (c.windGust !== null && this.wind.update(c.windGust >= LIMITS.gustMs, c.windGust < LIMITS.gustMs * 0.7)) {
 			out.push(
 				...this.emit(now, 'wind', {
 					title: 'High wind',

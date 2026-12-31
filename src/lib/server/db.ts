@@ -11,6 +11,12 @@ const SAME_OBSERVATION_MS = 55_000;
 /** Longest bucket the Tempest API returns. */
 const COARSEST_MS = 180 * 60_000;
 
+/** One hour of imported long-term statistics. For rain and strikes, `mean` holds the hour's total. */
+export interface StatRow { metric: Exclude<Metric, 'aqi'>; time: number; min: number; mean: number; max: number }
+
+/** An hour with fewer stored observations than this is taken from imported statistics instead. */
+const FULL_HOUR = 48;
+
 /** One stored observation. `pressure` is sea-level corrected. */
 export interface Obs {
 	time: number;
@@ -76,6 +82,10 @@ export class Store {
 				period TEXT NOT NULL, metric TEXT NOT NULL, bucket INTEGER NOT NULL,
 				n INTEGER, sum REAL, min REAL, max REAL, minTime INTEGER, maxTime INTEGER,
 				PRIMARY KEY (period, metric, bucket)
+			) WITHOUT ROWID;
+			CREATE TABLE IF NOT EXISTS stat (
+				metric TEXT NOT NULL, time INTEGER NOT NULL, min REAL, mean REAL, max REAL,
+				PRIMARY KEY (metric, time)
 			) WITHOUT ROWID;
 			CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 		`);
@@ -144,6 +154,21 @@ export class Store {
 		});
 	}
 
+	insertStats(rows: StatRow[]) {
+		if (!rows.length) return;
+		let from = Infinity;
+		let to = -Infinity;
+		this.transaction(() => {
+			const insert = this.q('INSERT OR REPLACE INTO stat VALUES (?, ?, ?, ?, ?)');
+			for (const r of rows) {
+				insert.run(r.metric, r.time, r.min, r.mean, r.max);
+				from = Math.min(from, r.time);
+				to = Math.max(to, r.time);
+			}
+			this.rebuild('obs', OBS_METRICS, from, to);
+		});
+	}
+
 	insertAir(rows: { time: number; aqi: number; pm25: number }[]) {
 		if (!rows.length) return;
 		let from = Infinity;
@@ -165,20 +190,39 @@ export class Store {
 		const rows = this.q(`SELECT time, ${metrics.join(',')} FROM ${table} WHERE time >= ? AND time < ? ORDER BY time`)
 			.iterate(start, end) as Iterable<Record<string, number | null>>;
 		const hours = new Map(metrics.map((m) => [m, new Map<number, Bucket>()]));
-		const days = new Map(metrics.map((m) => [m, new Map<number, Bucket>()]));
-		let day = start;
-		let next = addDays(start, 1, this.timeZone);
 		for (const row of rows) {
 			const t = row.time as number;
-			if (t >= next) {
-				day = dayStart(t, this.timeZone);
-				next = addDays(t, 1, this.timeZone);
-			}
 			for (const m of metrics) {
 				const v = row[m];
-				if (v === null) continue;
-				add(hours.get(m)!, t - (t % HOUR), t, v);
-				add(days.get(m)!, day, t, v);
+				if (v !== null) add(hours.get(m)!, t - (t % HOUR), t, v);
+			}
+		}
+		if (table === 'obs') {
+			// Each hour comes from one source only, so nothing is counted twice.
+			const stats = this.q('SELECT metric, time, min, mean, max FROM stat WHERE time >= ? AND time < ?')
+				.iterate(start, end) as Iterable<unknown> as Iterable<StatRow>;
+			for (const r of stats) {
+				const map = hours.get(r.metric);
+				if (!map || (map.get(r.time)?.n ?? 0) >= FULL_HOUR) continue;
+				map.set(r.time, {
+					n: 60, sum: isTotal(r.metric) ? r.mean : r.mean * 60,
+					min: r.min, max: r.max, minTime: r.time, maxTime: r.time
+				});
+			}
+		}
+		const days = new Map(metrics.map((m) => [m, new Map<number, Bucket>()]));
+		for (const [metric, buckets] of hours) {
+			const map = days.get(metric)!;
+			for (const [hour, b] of [...buckets].sort((x, y) => x[0] - y[0])) {
+				const day = dayStart(hour, this.timeZone);
+				const d = map.get(day);
+				if (!d) map.set(day, { ...b });
+				else {
+					d.n += b.n;
+					d.sum += b.sum;
+					if (b.min < d.min) (d.min = b.min), (d.minTime = b.minTime);
+					if (b.max > d.max) (d.max = b.max), (d.maxTime = b.maxTime);
+				}
 			}
 		}
 		const clear = this.q('DELETE FROM rollup WHERE period = ? AND metric = ? AND bucket >= ? AND bucket < ?');
@@ -195,7 +239,8 @@ export class Store {
 	}
 
 	firstObsTime(): number | null {
-		return (this.q('SELECT min(time) AS t FROM obs').get()?.t as number | null) ?? null;
+		return (this.q('SELECT min(t) AS t FROM (SELECT min(time) AS t FROM obs UNION ALL SELECT min(time) FROM stat)')
+			.get()?.t as number | null) ?? null;
 	}
 
 	/** Newest stored value of one column at or before `at`, no older than `maxAgeMs`, with its report interval. */
@@ -216,8 +261,9 @@ export class Store {
 		return (row?.pressure as number) ?? null;
 	}
 
-	total(metric: 'rain' | 'strikes', from: number, to: number): number {
-		return Number(this.q(`SELECT total(${metric}) AS v FROM obs WHERE time >= ? AND time < ?`).get(from, to)!.v);
+	/** Null when nothing at all was recorded in the period, which is not the same as none. */
+	total(metric: 'rain' | 'strikes', from: number, to: number): number | null {
+		return this.q(`SELECT sum(${metric}) AS v FROM obs WHERE time >= ? AND time < ?`).get(from, to)!.v as number | null;
 	}
 
 	lastStrike(): { time: number; distance: number | null } | null {

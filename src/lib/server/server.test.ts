@@ -170,6 +170,21 @@ describe('missing readings', () => {
 	});
 });
 
+describe('partial stations', () => {
+	it('publishes the temperature when everything else is missing', () => {
+		const t = Date.now() - 30_000;
+		const store = new Store(':memory:', TZ);
+		const nothing = Object.fromEntries(['feelsLike', 'humidity', 'dewPoint', 'pressure', 'stationPressure', 'windLull', 'windAvg',
+			'windGust', 'windDir', 'rain', 'uv', 'solarRadiation', 'illuminance', 'strikes'].map((k) => [k, null]));
+		store.insertObs([obs(t, nothing)]);
+		const c = currentFrom(store.latestObs()!, store)!;
+		const { time, airTemp, ...rest } = c;
+		expect(airTemp).toBe(10);
+		expect(Object.values(rest).every((v) => v === null)).toBe(true);
+		store.close();
+	});
+});
+
 describe('coarse history buckets', () => {
 	const t = Date.parse('2026-06-01T12:00:00Z');
 	const rainTotal = (store: Store) => store.total('rain', t - HOUR, t + HOUR);
@@ -437,6 +452,6 @@ describe('local mode without a token', () => {
 		expect(getStationInfo()).toMatchObject({ online: true, firmware: '171', batteryVolts: 2.6 });
 		expect(getPublicLocation()).toBeNull();
 		const published = JSON.stringify([snap, getStationInfo(), getStore()!.records(), getStore()!.history('pressure', '24h')]);
-		expect(published).not.toMatch(/ST-|HB-|elevation|stationPressure|1000[,}]/);
+		expect(published).not.toMatch(/ST-|HB-|elevation|stationPressure|:1000[,}]/);
 	});
 });

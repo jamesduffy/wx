@@ -1,28 +1,29 @@
 // Shared contract. All values are metric base units: °C, m/s, millibar (station pressure
 // already sea-level corrected), mm, km, W/m². Times are epoch milliseconds. Convert in the UI.
 
+/** Null means the station has not reported it: show it as missing, never as zero. */
 export interface Current {
 	time: number;
 	airTemp: number;
-	feelsLike: number;
-	humidity: number; // %
-	dewPoint: number;
-	wetBulb: number;
-	deltaT: number;
-	airDensity: number; // kg/m³
-	pressure: number;
-	pressureTrend: 'rising' | 'steady' | 'falling';
-	windAvg: number;
-	windGust: number;
-	windLull: number;
-	windDir: number; // degrees, from
-	rainRate: number; // mm/h
-	rainToday: number;
-	rainYesterday: number;
-	uv: number;
-	solarRadiation: number;
-	illuminance: number; // lux
-	strikesLastHour: number;
+	feelsLike: number | null;
+	humidity: number | null; // %
+	dewPoint: number | null;
+	wetBulb: number | null;
+	deltaT: number | null;
+	airDensity: number | null; // kg/m³
+	pressure: number | null;
+	pressureTrend: 'rising' | 'steady' | 'falling' | null;
+	windAvg: number | null;
+	windGust: number | null;
+	windLull: number | null;
+	windDir: number | null; // degrees, from
+	rainRate: number | null; // mm/h
+	rainToday: number | null;
+	rainYesterday: number | null;
+	uv: number | null;
+	solarRadiation: number | null;
+	illuminance: number | null; // lux
+	strikesLastHour: number | null;
 	lastStrikeTime: number | null;
 	lastStrikeDistance: number | null; // km
 }
@@ -52,6 +53,8 @@ export interface DayForecast {
 export interface Forecast {
 	fetchedAt: number;
 	condition: Condition; // current sky condition
+	/** Credit line for the forecast provider, when it is not the station's own. */
+	attribution?: string;
 	hourly: HourForecast[];
 	daily: DayForecast[]; // [0] is today
 }
