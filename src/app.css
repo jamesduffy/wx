@@ -55,7 +55,7 @@ h2 { font-size: 0.75rem; letter-spacing: 0.06em; text-transform: uppercase; colo
 p { margin: 0 0 8px; }
 button, input, select { font: inherit; }
 button {
-	min-height: 36px;
+	min-height: 44px;
 	padding: 4px 14px;
 	border-radius: 999px;
 	border: 1px solid var(--line);

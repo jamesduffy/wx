@@ -49,7 +49,7 @@ async function draw() {
 	}
 	const scene = snapshot ? sceneFor(snapshot) : PLACEHOLDER;
 	const sceneSvg = render(Scene, { props: { scene, framed: true } }).body;
-	const png = await rasterize(cardSvg(snapshot, sceneSvg, scene.dayPart, config.timeZone), {
+	const png = await rasterize(cardSvg(snapshot, sceneSvg, scene.dayPart, config.timeZone, scene.condition), {
 		font: { fontFiles: fontFiles(), loadSystemFonts: false, defaultFontFamily: 'Poppins' }
 	});
 	return { png, complete: snapshot?.current != null };

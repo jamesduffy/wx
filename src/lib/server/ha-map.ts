@@ -8,6 +8,7 @@ export interface HaState {
 	state: string;
 	attributes: Record<string, unknown>;
 	last_updated?: string;
+	last_reported?: string;
 }
 
 export interface RegistryEntry {

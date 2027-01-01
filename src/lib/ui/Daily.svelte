@@ -18,7 +18,7 @@
 			<span class="day">{i === 0 ? 'Today' : fmtWeekday(d.time + 43_200_000, settings.timeZone)}</span>
 			<span class="icon" title={conditionLabel[d.condition]}>
 				<WeatherIcon condition={d.condition} />
-				<small>{d.precipProbability >= 10 ? `${Math.round(d.precipProbability)}%` : ''}</small>
+				<small>{(d.precipProbability ?? 0) >= 10 ? `${Math.round(d.precipProbability ?? 0)}%` : ''}</small>
 			</span>
 			<span class="muted lo"><span class="sr-only">Low </span>{deg(d.low, settings.units)}</span>
 			<span class="track">

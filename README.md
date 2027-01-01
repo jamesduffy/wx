@@ -46,7 +46,7 @@ Keep values that contain spaces quoted. To run the production build locally: `np
 | `SITE_URL` | Public URL used in links | `https://wx.duffy.xyz` |
 | `BACKFILL_START` | Station install date (YYYY-MM-DD) for history backfill | from station metadata |
 | `BACKFILL_DELAY_MS` | Pause between backfill requests | `2000` |
-| `LOCATION_SECRET` | Fixes the offset of the public map circle | random, stored in the database |
+| `LOCATION_SECRET` | Fixes the offset of the public map circle ([keep it stable](#location-secret)) | random, stored in the database |
 | `NWS_USER_AGENT` | Contact string sent to api.weather.gov | `duffy-wx weather site` |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | Web push keys | none |
 | `VAPID_SUBJECT` | Web push contact, an `https:` or `mailto:` URL | `https://wx.duffy.xyz` |
@@ -56,15 +56,15 @@ Keep values that contain spaces quoted. To run the production build locally: `np
 The app reads your station's sensors, forecast and history from Home Assistant over its WebSocket API. In this mode it does not contact the Tempest cloud or listen for broadcasts.
 
 1. Add the **WeatherFlow** (local) and/or **WeatherFlow Cloud** integration in Home Assistant. Using both gives the most complete data: the local one is quicker, the cloud one adds the forecast and sea-level pressure.
-2. Create a dedicated user: Settings, People, Users, Add user. Leave **Administrator** off. Home Assistant has no read-only token, so this user could still control devices; the app itself only reads.
-3. Sign in as that user, open the profile (the user name at the bottom of the sidebar), then Security, **Long-lived access tokens**, Create token. It is shown once.
+2. Create a dedicated user: Settings, People, Users, Add user. Leave **Administrator** off and turn on **Can only log in from the local network** (the container connects from your LAN, so `HA_URL` must be a local address). Home Assistant has no read-only token, so this user could still control devices; the app itself only reads.
+3. Sign in as that user from your home network, open the profile (the user name at the bottom of the sidebar), then Security, **Long-lived access tokens**, Create token. It is shown once.
 4. Set `TEMPEST_SOURCE=ha`, `HA_URL` (e.g. `http://<docker-host>:8123`) and `HA_TOKEN`. Also set `STATION_LAT` and `STATION_LON`, which Home Assistant mode cannot look up.
 
 If the token is rejected, the app logs it and waits 30 minutes before retrying; restart the container after fixing it.
 
 #### Entities
 
-Sensors from the two integrations are detected automatically. The log lists what was matched and what was not. Current conditions are withheld until temperature, humidity, pressure, wind (average, gust, lull, direction), UV, solar radiation, illuminance and rain are all available, so enable any of those that are disabled in Home Assistant. Without a sea-level pressure sensor, set `STATION_ELEVATION`. If you have more than one station, `TEMPEST_SERIAL` (local) and `TEMPEST_STATION_ID` (cloud) choose which.
+Sensors from the two integrations are detected automatically. The log lists what was matched and what was not. Current conditions need only air temperature; every other reading is optional and is left out when its sensor is missing, so enable any you want that are disabled in Home Assistant. Without a sea-level pressure sensor, set `STATION_ELEVATION` to get pressure. If you have more than one station, `TEMPEST_SERIAL` (local) and `TEMPEST_STATION_ID` (cloud) choose which.
 
 To override a sensor, set `HA_ENTITY_<FIELD>` to its entity ID, where `<FIELD>` is one of: `AIR_TEMP`, `HUMIDITY`, `PRESSURE`, `STATION_PRESSURE`, `WIND_AVG`, `WIND_GUST`, `WIND_LULL`, `WIND_DIR`, `WIND_RAPID`, `WIND_RAPID_DIR`, `RAIN_MINUTE`, `RAIN_RATE`, `RAIN_TODAY`, `RAIN_YESTERDAY`, `UV`, `SOLAR_RADIATION`, `ILLUMINANCE`, `STRIKE_COUNT`, `STRIKES_LAST_HOUR`, `STRIKE_DISTANCE`, `STRIKE_TIME`, `BATTERY`, `RSSI`, `AQI`, `PM25`.
 
@@ -95,7 +95,7 @@ The API is metered in points, so check your balance after the first day.
 npx web-push generate-vapid-keys
 ```
 
-Generate them once and keep them. Changing the keys invalidates existing subscriptions. On iPhone, notifications work only after the site is added to the home screen.
+If `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` are not set, the app generates a pair and keeps it in the data volume. Either way, keep the keys: changing them invalidates existing subscriptions. On iPhone, notifications work only after the site is added to the home screen.
 
 ## Deployment
 
@@ -139,6 +139,29 @@ The tunnel connects to the app over plain HTTP, so adapter-node has to be told h
 - `ORIGIN=https://wx.duffy.xyz` sets the public URL. It must match what is in the browser's address bar, so form posts and push subscription work only through that address, not through `http://<docker-host>:3000`. With it set, `PROTOCOL_HEADER` and `HOST_HEADER` are unnecessary.
 - `ADDRESS_HEADER=CF-Connecting-IP` gives the app the visitor's IP instead of the tunnel's, which rate limiting needs. The app trusts this header from whoever connects, so anyone who can reach the port directly can forge it and get round per-visitor limits. Internet visitors come through Cloudflare, which sets it, but devices on your LAN can reach the published port. Never forward the port on your router. To close the gap, narrow `APP_BIND` (or join the tunnel's network and use `127.0.0.1`), or firewall the port to the tunnel's host. If you do not use Cloudflare, set `ADDRESS_HEADER` to empty.
 
+### Cloudflare settings
+
+- **Caching:** let the app's `Cache-Control` headers decide. Set Browser Cache TTL to **Respect Existing Headers**, and do not add rules that cache everything or override origin TTLs: live data is sent as `no-store`.
+- **Service worker:** also add a Cache Rule (Caching, Cache Rules) matching URI path equals `/service-worker.js` with **Bypass cache**, so browsers pick up new releases straight away.
+- **HTTPS:** turn on **Always Use HTTPS** and **HSTS** (SSL/TLS, Edge Certificates). The app does not send HSTS itself. Enable "include subdomains" only if everything under the domain serves HTTPS.
+- **Rate limiting:** under Security, WAF, add a rate limiting rule for requests to `wx.duffy.xyz` whose path starts with `/api/`, counted per IP (for example 50 requests in 10 seconds, then block). This backs up the app's own limits.
+
+### LAN hardening
+
+The published port answers anyone on your network, without Cloudflare in front, and they can forge the visitor IP header.
+
+- Set `APP_BIND` to the narrowest address the tunnel can use: `127.0.0.1` if it runs on the Docker host or shares the app's network, otherwise one specific host address.
+- If the tunnel runs on another machine, allow `APP_PORT` only from that machine. Docker's published ports bypass `ufw` rules, so put the rule in the `DOCKER-USER` chain or your network firewall. With `docker-compose.local.yml` (host networking), an ordinary host firewall rule works.
+- Never forward the port on your router.
+
+### Container restrictions
+
+Both stacks run the app as a non-root user with a read-only root filesystem, a small in-memory `/tmp`, all Linux capabilities dropped, `no-new-privileges`, and memory and process limits (`APP_MEM_LIMIT`, default 512 MB). Only the `/data` volume is persistent and writable.
+
+### Location secret
+
+`LOCATION_SECRET` decides where the public map circle sits relative to the station. Set a long random value (`openssl rand -hex 32`) before the site is first public and never change it: someone who has seen two different circles can narrow down your position. If unset, a random one is stored in the database, so deleting the data volume moves the circle.
+
 ## Backup and restore
 
 Everything persistent is in the `duffy-wx-data` volume. For a consistent copy of the SQLite files, stop the app while copying.
@@ -157,7 +180,9 @@ docker run --rm -v duffy-wx-data:/data -v "$PWD":/backup:ro debian:trixie-slim \
 docker start <app-container>
 ```
 
-Keep copies somewhere other than the Docker host. Backups include push subscriptions, so treat them as private. Store the VAPID keys and tokens separately; they are not in the volume.
+The app also writes a nightly copy of the weather database to `/data/backups` (the newest 14 are kept). Those are on the same volume, so they do not protect against losing it.
+
+Keep copies somewhere other than the Docker host. Backups include push subscriptions, so treat them as private. A generated VAPID key pair is also in the volume. Store tokens, `LOCATION_SECRET` and any VAPID keys you set as variables separately; they are not in it.
 
 ## Privacy
 

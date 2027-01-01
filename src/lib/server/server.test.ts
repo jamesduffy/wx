@@ -6,6 +6,8 @@ import { aqiCategory, correctPm25, pm25ToAqi } from './aqi';
 import { bus } from './bus';
 import { Store, type Obs } from './db';
 import { withSecurityHeaders } from './headers';
+import { installStaticHeaders } from './static-headers';
+import { createServer } from 'node:http';
 import { roundCurrent } from './round';
 import { scrub } from './http';
 import { offsetLocation, PLACEHOLDER } from './location';
@@ -215,6 +217,7 @@ describe('security headers', () => {
 		expect(h.get('x-content-type-options')).toBe('nosniff');
 		expect(h.get('referrer-policy')).toBe('strict-origin-when-cross-origin');
 		expect(h.get('content-security-policy')).toBe("frame-ancestors 'none'");
+		expect(h.get('strict-transport-security')).toBe('max-age=31536000');
 	});
 });
 
@@ -453,5 +456,20 @@ describe('local mode without a token', () => {
 		expect(getPublicLocation()).toBeNull();
 		const published = JSON.stringify([snap, getStationInfo(), getStore()!.records(), getStore()!.history('pressure', '24h')]);
 		expect(published).not.toMatch(/ST-|HB-|elevation|stationPressure|:1000[,}]/);
+	});
+});
+
+describe('headers on files served before the hooks', () => {
+	it('adds no-cache to the service worker only, and HSTS to everything', async () => {
+		installStaticHeaders();
+		const server = createServer((_, res) => res.writeHead(200, { etag: '"a"' }).end('ok'));
+		await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+		const get = async (path: string) =>
+			(await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}${path}`)).headers;
+		const worker = await get('/service-worker.js?x');
+		expect(worker.get('cache-control')).toBe('no-cache');
+		expect(worker.get('strict-transport-security')).toBe('max-age=31536000');
+		expect((await get('/art/a.svg')).get('cache-control')).toBeNull();
+		server.close();
 	});
 });

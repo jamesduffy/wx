@@ -26,6 +26,9 @@ export function withUnit(value: number | null | undefined, kind: Kind, system: U
 export const deg = (c: number | null | undefined, system: UnitSystem) =>
 	c === null || c === undefined ? '—' : `${val(c, 'temp', system)}°`;
 
+/** Wind that rounds to zero has no meaningful direction. */
+export const isCalm = (speed: number, system: UnitSystem) => Math.round(convert(speed, 'speed', system)) === 0;
+
 export const compass = (degrees: number) =>
 	['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'][
 		Math.round((((degrees % 360) + 360) % 360) / 22.5) % 16
@@ -65,8 +68,11 @@ export function uvLabel(uv: number) {
 }
 
 export function moonName(phase: number): string {
-	const names = ['New moon', 'Waxing crescent', 'First quarter', 'Waxing gibbous', 'Full moon', 'Waning gibbous', 'Last quarter', 'Waning crescent'];
-	return names[Math.round(phase * 8) % 8];
+	// The four principal phases are moments: give their names only within about a day.
+	const principal = ['New moon', 'First quarter', 'Full moon', 'Last quarter'];
+	const nearest = Math.round(phase * 4);
+	if (Math.abs(phase - nearest / 4) <= 0.02) return principal[nearest % 4];
+	return ['Waxing crescent', 'Waxing gibbous', 'Waning gibbous', 'Waning crescent'][Math.floor(phase * 4) % 4];
 }
 
 export const metricInfo: Record<Metric, { label: string; kind: Kind | null; unit: string; digits: number; bars?: boolean }> = {

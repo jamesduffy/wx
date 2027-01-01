@@ -113,6 +113,9 @@
 	<!-- the famous tiny chair -->
 	<g transform="translate({SPOTS.chair.x} {SPOTS.chair.y})">
 		<ellipse cy="6" rx="72" ry="9" fill="#2a1410" opacity="0.2" />
+	</g>
+	<!-- Things with an id are drawn again, over her, when she is behind them. -->
+	<g id="{uid}-chair" transform="translate({SPOTS.chair.x} {SPOTS.chair.y})">
 		<rect x="-52" y="-88" width="104" height="72" rx="24" fill={indoor('#8f86b5')} />
 		<rect x="-38" y="-78" width="76" height="9" rx="4.5" fill={indoor('#a69ecb')} />
 		<rect x="-58" y="-36" width="116" height="40" rx="14" fill={indoor('#7d74a3')} />
@@ -120,12 +123,12 @@
 		<rect x="38" y="-54" width="30" height="62" rx="15" fill={indoor('#a199c6')} />
 	</g>
 	<!-- her bed -->
-	<g transform="translate({SPOTS.bed.x} {SPOTS.bed.y})">
+	<g id="{uid}-bed" transform="translate({SPOTS.bed.x} {SPOTS.bed.y})">
 		<ellipse cy="6" rx="76" ry="19" fill={indoor('#4fa8b8')} />
 		<ellipse cy="1" rx="62" ry="13" fill={indoor('#ffe3bd')} />
 	</g>
 	<!-- toy basket -->
-	<g transform="translate(486 398)">
+	<g id="{uid}-basket" transform="translate(486 398)">
 		<circle cx="-14" cy="-6" r="13" fill={indoor('#ef7f6a')} /><circle cx="12" cy="-10" r="11" fill={indoor('#ffd23f')} />
 		<path d="M-32-4H32L24 30H-24Z" fill={indoor('#cd8d55')} />
 	</g>
@@ -192,7 +195,7 @@
 		{/each}
 	{/if}
 	{#if scene.mood === 'hot'}
-		<g transform="translate({SPOTS.pool.x} {SPOTS.pool.y})">
+		<g id="{uid}-pool" transform="translate({SPOTS.pool.x} {SPOTS.pool.y})">
 			<ellipse cy="4" rx="68" ry="19" fill={t('#ff8d7a')} />
 			<ellipse cy="0" rx="58" ry="13" fill={t('#8fe0f4')} />
 		</g>

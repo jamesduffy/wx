@@ -1,10 +1,11 @@
 # syntax=docker/dockerfile:1
 # Node 26 (LTS): the built-in node:sqlite module works without any flags.
-ARG NODE_IMAGE=node:26-trixie-slim
+# The base image is pinned by multi-arch index digest; Dependabot updates it. All three
+# FROM lines are literal (not an ARG) so that it can, and must stay identical.
 
 # The SvelteKit output is plain JavaScript, so build it once on the runner's own
 # architecture instead of under emulation.
-FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS build
+FROM --platform=$BUILDPLATFORM node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS build
 WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
 RUN npm ci
@@ -15,16 +16,18 @@ RUN npm run build
 # ships a separate native binary per OS, CPU and libc (here linux, glibc,
 # amd64 or arm64), so node_modules must never be copied from another platform.
 # Staying on Debian (glibc) rather than Alpine keeps that choice simple.
-FROM ${NODE_IMAGE} AS deps
+FROM node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS deps
 WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 
-FROM ${NODE_IMAGE} AS runtime
+FROM node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS runtime
 # tzdata: station-local day boundaries. Share cards use a bundled font.
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends tzdata \
 	&& rm -rf /var/lib/apt/lists/*
+# Nothing here needs setuid or setgid programs.
+RUN find / -xdev -type f -perm /6000 -exec chmod a-s {} +
 WORKDIR /app
 ENV NODE_ENV=production \
 	HOST=0.0.0.0 \

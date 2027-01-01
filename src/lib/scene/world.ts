@@ -11,7 +11,7 @@ export const SPOTS = {
 	pool: { x: 312, y: 456 },
 	shade: { x: 76, y: 398 },
 	puddles: [
-		{ x: 70, y: 462 },
+		{ x: 104, y: 462 },
 		{ x: 300, y: 446 }
 	],
 	window: { x: 258 }

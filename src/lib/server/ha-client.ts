@@ -17,7 +17,7 @@ export interface HaSession {
 	registry(): Promise<RegistryEntry[]>;
 	subscribeStates(onChange: (entityId: string, state: HaState | null) => void): Promise<void>;
 	statistics(ids: string[], start: number, end: number, period: 'hour' | '5minute'): Promise<Record<string, StatisticRow[]>>;
-	forecast(entityId: string, type: 'daily' | 'hourly'): Promise<Record<string, unknown>[]>;
+	forecast(entityId: string, type: 'daily' | 'twice_daily' | 'hourly'): Promise<Record<string, unknown>[]>;
 }
 
 export function socketUrl(base: string): string {

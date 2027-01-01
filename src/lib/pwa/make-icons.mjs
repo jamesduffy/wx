@@ -36,3 +36,23 @@ writeFileSync(
 	new Resvg(card, { font: { fontFiles: [font('Regular'), font('SemiBold')], loadSystemFonts: false } }).render().asPng()
 );
 console.log('og-fallback.png');
+
+// Browsers ask for /favicon.ico unprompted. An .ico is a small directory followed by PNGs.
+const sizes = [16, 32, 48];
+const images = sizes.map((width) => new Resvg(art, { fitTo: { mode: 'width', value: width } }).render().asPng());
+const head = Buffer.alloc(6 + 16 * images.length);
+head.writeUInt16LE(1, 2); // type: icon
+head.writeUInt16LE(images.length, 4);
+let offset = head.length;
+images.forEach((png, i) => {
+	const at = 6 + 16 * i;
+	head.writeUInt8(sizes[i], at);
+	head.writeUInt8(sizes[i], at + 1);
+	head.writeUInt16LE(1, at + 4); // planes
+	head.writeUInt16LE(32, at + 6); // bits per pixel
+	head.writeUInt32LE(png.length, at + 8);
+	head.writeUInt32LE(offset, at + 12);
+	offset += png.length;
+});
+writeFileSync(path('favicon.ico'), Buffer.concat([head, ...images]));
+console.log('favicon.ico');

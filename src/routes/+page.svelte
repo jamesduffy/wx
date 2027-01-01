@@ -5,8 +5,9 @@
 	import { sceneFor } from '#lib/scene/select.ts';
 	import AlertBanner from '#lib/ui/AlertBanner.svelte';
 	import { useLive } from '#lib/ui/app-context.ts';
+	import { conditionNow } from '#lib/ui/condition.ts';
 	import Daily from '#lib/ui/Daily.svelte';
-	import { ago, aqiLabel, compass, conditionLabel, deg, fmtTime, moonName, num, uvLabel, val, withUnit } from '#lib/ui/format.ts';
+	import { ago, aqiLabel, compass, conditionLabel, deg, fmtTime, isCalm, moonName, num, uvLabel, val, withUnit } from '#lib/ui/format.ts';
 	import Hourly from '#lib/ui/Hourly.svelte';
 	import Moon from '#lib/ui/Moon.svelte';
 	import RadarMap from '#lib/ui/RadarMap.svelte';
@@ -30,12 +31,11 @@
 	const alerts = $derived(snap?.alerts.filter((a) => a.expires > minute) ?? []);
 	const wind = $derived(live.wind);
 	const stale = $derived(c !== null && live.now - c.time > 10 * 60_000);
-	const condition = $derived(f ? conditionLabel[f.condition] : '');
-	let radarDark = $state<boolean | null>(null);
-	$effect(() => {
-		// Pick the basemap once, after mount.
-		if (radarDark === null && snap) radarDark = live.now < snap.sunMoon.sunrise || live.now > snap.sunMoon.sunset;
-	});
+	const conditionCode = $derived(snap ? conditionNow(snap, Math.max(minute, snap.generatedAt)) : null);
+	const condition = $derived(conditionCode ? conditionLabel[conditionCode] : '');
+	const calm = $derived(wind ? isCalm(wind.speed, u) : false);
+	const radarDark = $derived(snap ? live.now < snap.sunMoon.sunrise || live.now > snap.sunMoon.sunset : false);
+	const paired = $derived(!!f?.daily.length);
 </script>
 
 <svelte:head>
@@ -44,9 +44,9 @@
 </svelte:head>
 
 <div class="home">
-	<section class="hero" aria-label="Current conditions">
+	<section class={['hero', (stale || live.offline) && 'stale']} aria-label="Current conditions">
 		{#if scene}
-			<div class="scene"><Scene {scene} moment={live.moment} /></div>
+			<div class="scene"><Scene {scene} moment={live.moment} paused={stale} /></div>
 		{/if}
 		<div class="readout">
 			<h1 class="sr-only">Weather right now</h1>
@@ -55,8 +55,8 @@
 				<p class="cond">{condition}{condition && c.feelsLike !== null ? ' · ' : ''}{c.feelsLike !== null ? `Feels like ${deg(c.feelsLike, u)}` : ''}</p>
 				{#if today}<p>High {deg(today.high, u)} · Low {deg(today.low, u)}</p>{/if}
 				<p class="updated">
-					<span class={["dot", live.connected && !stale && "on"]} aria-hidden="true"></span>
-					{stale ? 'Station quiet · last reading ' : 'Updated '}{ago(c.time, live.now)}
+					<span class={["dot", live.connected && !stale && !live.offline && "on"]} aria-hidden="true"></span>
+					{live.offline ? 'Offline · last reading ' : stale ? 'Station quiet · last reading ' : 'Updated '}{ago(c.time, live.now)}
 				</p>
 			{:else}
 				<p class="cond">Waiting for the station…</p>
@@ -70,26 +70,26 @@
 		<InstallPrompt />
 
 		{#if f && f.hourly.length}
-			<section class="card">
+			<section class="card hourly">
 				<h2>Next 24 hours</h2>
 				<Hourly hours={f.hourly} days={f.daily} now={minute} />
 			</section>
 		{/if}
 
 		{#if f && f.daily.length}
-			<section class="card">
+			<section class="card daily">
 				<h2>10-day forecast</h2>
 				<Daily days={f.daily} currentTemp={c?.airTemp ?? null} />
 			</section>
 		{:else if snap}
-			<section class="card muted">The forecast is unavailable right now.</section>
+			<section class="card muted notice">The forecast is unavailable right now.</section>
 		{/if}
 
 		<div class="tiles">
 			<Tile title="Wind" href="/detail/wind">
 				{#if wind}
-					<div class="center"><WindCompass dir={wind.dir} label={val(wind.speed, 'speed', u)} unit={unitLabel[u].speed} /></div>
-					<span class="muted">From {compass(wind.dir)}{c ? ` · gust ${withUnit(c.windGust, 'speed', u)}` : ''}</span>
+					<div class="center"><WindCompass dir={wind.dir} label={val(wind.speed, 'speed', u)} unit={unitLabel[u].speed} {calm} /></div>
+					<span class="muted">{calm ? 'Calm' : `From ${compass(wind.dir)}`}{c?.windGust != null ? ` · gust ${withUnit(c.windGust, 'speed', u)}` : ''}</span>
 				{:else}<span class="big">—</span>{/if}
 			</Tile>
 
@@ -152,12 +152,12 @@
 			</Tile>
 		</div>
 
-		<section class="card">
+		<section class={['card', 'radar', paired && 'paired']}>
 			<h2>Radar</h2>
-			{#if radarDark !== null}<RadarMap dark={radarDark} />{/if}
+			<RadarMap dark={radarDark} />
 		</section>
 
-		<details class="card">
+		<details class="card notifications">
 			<summary>Notifications</summary>
 			<NotificationSettings />
 		</details>
@@ -183,6 +183,9 @@
 	.updated { display: flex; align-items: center; gap: 6px; font-size: 0.8rem !important; margin-top: 4px !important; }
 	.dot { width: 8px; height: 8px; border-radius: 50%; background: #ffb625; }
 	.dot.on { background: #4be38a; }
+	/* Old readings look old. */
+	.stale .temp { opacity: 0.6; }
+	.stale .scene { filter: saturate(0.35) brightness(0.85); }
 	.content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 12px; }
 	.tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 	.center { display: flex; justify-content: center; }
@@ -192,8 +195,13 @@
 	.aqi { background: linear-gradient(90deg, #2faa4a 0 16%, #e8c21c 24%, #ee7d1b 40%, #d8342c 56%, #8a3fa0 75%, #7e1f2e); }
 	.aqi i { position: absolute; top: -3px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: #fff; border: 2px solid #111; }
 	.moon { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; }
-	summary { cursor: pointer; font-weight: 600; min-height: 28px; }
+	summary { cursor: pointer; font-weight: 600; min-height: 44px; padding: 10px 0; }
+	.notifications { padding-top: 4px; padding-bottom: 4px; }
+	/* The disclosure already says "Notifications". */
+	.notifications :global(.notify h2) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+	.radar { display: flex; flex-direction: column; }
 	.links { text-align: center; font-size: 0.9rem; }
+	.links a { display: inline-block; padding: 12px 4px; }
 
 	@media (min-width: 640px) {
 		.tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -201,9 +209,16 @@
 	@media (min-width: 960px) {
 		/* A wide banner across the top, so she has room to run. */
 		.hero { margin: 0 12px; height: min(58svh, 560px); border-radius: 24px; }
-		.readout { padding: 22px 28px 48px; background: radial-gradient(420px 300px at 0 0, rgb(5 12 28 / 0.6), transparent); }
-		.content { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
-		.content > :global(:is(.tiles, .links, details, aside, [role="alert"])) { grid-column: 1 / -1; }
+		/* The shade covers the whole banner and fades to nothing, so it has no edge. */
+		.readout { inset: 0; padding: 22px 28px; background: radial-gradient(640px 430px at 0 0, rgb(5 12 28 / 0.68), rgb(5 12 28 / 0.4) 50%, transparent); }
+		/* Hours across the top, then the ten days beside the radar, matched in height. */
+		.content { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+		.content > :global(*) { grid-column: 1 / -1; }
+		.daily { grid-column: 1; }
+		.radar.paired { grid-column: 2; }
+		.tiles { order: 1; }
+		.notifications { order: 2; }
+		.links { order: 3; }
 		.tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 	}
 	/* A phone on its side: keep the ground, and her, above the fold. */

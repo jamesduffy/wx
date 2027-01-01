@@ -1,6 +1,4 @@
 <script lang="ts">
-	import { moonName } from './format';
-
 	let { phase, size = 44 }: { phase: number; size?: number } = $props();
 	// Northern-hemisphere view: waxing is lit on the right.
 	const lit = $derived.by(() => {
@@ -12,7 +10,7 @@
 	});
 </script>
 
-<svg width={size} height={size} viewBox="-22 -22 44 44" role="img" aria-label={moonName(phase)}>
+<svg width={size} height={size} viewBox="-22 -22 44 44" aria-hidden="true">
 	<circle r="20" fill="#3b4662" />
 	<path d={lit} fill="#f1ecd2" />
 </svg>

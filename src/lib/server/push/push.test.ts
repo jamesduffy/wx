@@ -131,7 +131,17 @@ describe('validation and storage', () => {
 			'https://fcm.googleapis.com:8443/x',
 			'https://user@fcm.googleapis.com/x',
 			'https://evil.com\\@fcm.googleapis.com/x',
-			'https://fcm%2egoogleapis.com/x'
+			'https://fcm%2egoogleapis.com/x',
+			'https://fcm.googleapis.com/fcm/send/x?1',
+			'https://fcm.googleapis.com/fcm/send/x?',
+			'https://web.push.apple.com/x?a=b',
+			'https://updates.push.services.mozilla.com/wpush/v2/x?',
+			'https://FCM.googleapis.com/x',
+			'https://fcm.googleapis.com:443/x',
+			'https://fcm.googleapis.com/x/',
+			'https://fcm.googleapis.com//x',
+			'https://fcm.googleapis.com/a/../x',
+			'https://fcm.googleapis.com/%78'
 		])
 			expect(allowedEndpoint(bad), bad).toBe(false);
 	});
@@ -150,9 +160,10 @@ describe('validation and storage', () => {
 
 	it('stores with a cap', () => {
 		const store = new Store(':memory:');
-		expect(store.upsert(sub({}, 'a'), 1)).toBe(true);
-		expect(store.upsert(sub({}, 'b'), 1)).toBe(false);
-		expect(store.upsert(sub({ kinds: ['air'] }, 'a'), 1)).toBe(true);
+		const a = sub({}, 'a');
+		expect(store.upsert(a, { max: 1 })).toBe(true);
+		expect(store.upsert(sub({}, 'b'), { max: 1 })).toBe(false);
+		expect(store.upsert({ ...a, kinds: ['air'] }, { max: 1 })).toBe(true);
 		expect(store.all()[0].kinds).toEqual(['air']);
 		store.remove(sub({}, 'a').subscription.endpoint);
 		expect(store.all()).toEqual([]);
@@ -172,6 +183,24 @@ describe('validation and storage', () => {
 			expect.arrayContaining([['201', null], ['410', 410], ['403', 403], ['0', 0]])
 		);
 		vi.restoreAllMocks();
+	});
+
+	it('limits new subscriptions per day', () => {
+		const store = new Store(':memory:');
+		const add = (id: string, now: number) => store.upsert(sub({}, id), { perDay: 2, now });
+		expect([add('a', T0), add('b', T0 + HOUR), add('c', T0 + 2 * HOUR)]).toEqual([true, true, false]);
+		store.remove(sub({}, 'a').subscription.endpoint); // leaving does not hand the allowance back
+		expect(add('c', T0 + 3 * HOUR)).toBe(false);
+		expect(add('c', T0 + 24 * HOUR + 1)).toBe(true);
+	});
+
+	it('keeps one subscription per device', () => {
+		const store = new Store(':memory:');
+		const a = sub({}, 'a');
+		const moved = { ...a, subscription: { ...a.subscription, endpoint: 'https://fcm.googleapis.com/wp/a' } };
+		store.upsert(a, { max: 1 });
+		expect(store.upsert(moved, { max: 1 })).toBe(true);
+		expect(store.all().map((s) => s.subscription.endpoint)).toEqual([moved.subscription.endpoint]);
 	});
 
 	it('prunes gone and repeatedly failing subscriptions', () => {

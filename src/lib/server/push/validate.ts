@@ -21,7 +21,12 @@ export function allowedEndpoint(value: unknown): value is string {
 	const host = url.hostname;
 	// the authority as written must be the parsed host (no encoded or odd forms)
 	if (value.slice(8).split(/[/?#]/)[0].toLowerCase().replace(/:443$/, '') !== host) return false;
-	return EXACT_HOSTS.has(host) || HOST_SUFFIXES.some((s) => host.endsWith(s));
+	if (!EXACT_HOSTS.has(host) && !HOST_SUFFIXES.some((s) => host.endsWith(s))) return false;
+	// One spelling per address, so variants cannot be stored as separate subscriptions.
+	if (value !== url.href) return false;
+	// Windows puts its token in the query; no other service uses one.
+	if (host.endsWith('.notify.windows.com')) return true;
+	return /^(\/[A-Za-z0-9_.~:=-]+)+$/.test(value.slice(url.origin.length));
 }
 
 function base64urlBytes(value: unknown): Buffer | null {

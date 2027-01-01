@@ -26,11 +26,11 @@ export function roundForecast(f: Forecast): Forecast {
 	return {
 		...f,
 		hourly: f.hourly.map((h) => ({
-			...h, airTemp: round(h.airTemp), precipProbability: round(h.precipProbability, 0),
+			...h, airTemp: round(h.airTemp), precipProbability: h.precipProbability === null ? null : round(h.precipProbability, 0),
 			windAvg: round(h.windAvg), windDir: round(h.windDir, 0)
 		})),
 		daily: f.daily.map((d) => ({
-			...d, high: round(d.high), low: round(d.low), precipProbability: round(d.precipProbability, 0)
+			...d, high: round(d.high), low: round(d.low), precipProbability: d.precipProbability === null ? null : round(d.precipProbability, 0)
 		}))
 	};
 }

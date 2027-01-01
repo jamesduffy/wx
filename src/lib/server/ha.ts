@@ -9,13 +9,51 @@ import { FIELDS, mapEntities, stateValue, toBase, type Field, type HaState, type
 import { warn } from './http';
 import { dewPoint, feelsLike, seaLevelPressure } from './meteo';
 import { parseForecast } from './tempest';
-import { dayStart } from './time';
+import { dayStart, localHour } from './time';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 /** Short-term (5-minute) statistics are purged with the recorder, after 10 days by default. */
 const RECENT_LIMIT = 9 * DAY;
+/** A station that has reported nothing for this long is not giving current readings. */
+const STALE_AFTER = 10 * MINUTE;
+/** Fields only the weather station's own sensors report, so their timestamps say when it was heard. */
+const SENSOR_FIELDS: readonly Field[] = ['airTemp', 'humidity', 'pressure', 'stationPressure', 'windAvg', 'windGust',
+	'windLull', 'windDir', 'rapidSpeed', 'rapidDir', 'uv', 'solarRadiation', 'illuminance', 'battery', 'rssi'];
+
+/** When an entity last heard from its source. */
+function reportedAt(state: HaState): number | null {
+	const times = [state.last_reported, state.last_updated].map((t) => Date.parse(t ?? '')).filter(Number.isFinite);
+	return times.length ? Math.max(...times) : null;
+}
+
+/**
+ * Turns `twice_daily` entries (a day and a night per date) into daily ones: the day gives the high
+ * and the sky, the night that follows it the low.
+ */
+export function mergeTwiceDaily(entries: Record<string, any>[], timeZone: string): Record<string, any>[] {
+	const days = new Map<number, { day?: Record<string, any>; night?: Record<string, any> }>();
+	for (const e of entries) {
+		const at = Date.parse(e.datetime);
+		if (!Number.isFinite(at)) continue;
+		const isDay = typeof e.is_daytime === 'boolean' ? e.is_daytime : localHour(at, timeZone) >= 5 && localHour(at, timeZone) < 17;
+		const key = dayStart(at, timeZone);
+		const slot = days.get(key) ?? {};
+		// A later night on the same date replaces one that began after midnight.
+		slot[isDay ? 'day' : 'night'] = e;
+		days.set(key, slot);
+	}
+	return [...days.values()].flatMap(({ day, night }) => {
+		if (!day) return [];
+		const chances = [day.precipitation_probability, night?.precipitation_probability].filter((v) => typeof v === 'number');
+		return [{
+			...day,
+			templow: day.templow ?? night?.temperature,
+			precipitation_probability: chances.length ? Math.max(...chances) : null
+		}];
+	});
+}
 
 /** Values Home Assistant states directly, preferred over ones computed from stored rows. */
 export interface Extras {
@@ -186,7 +224,7 @@ export function recentRows(s: Series, elevation: number | null, timeZone: string
 
 async function syncStatistics(
 	session: HaSession, store: Store, mapping: Mapping, units: Map<string, unknown>,
-	elevation: number | null, stopped: () => boolean
+	elevation: number | null, stopped: () => boolean, lastHeard: () => number | null
 ) {
 	const ids = [...new Set(STAT_FIELDS.flatMap((f) => mapping[f]))];
 	if (!ids.length) return;
@@ -197,7 +235,9 @@ async function syncStatistics(
 	const recentFrom = Math.max(now - RECENT_LIMIT, Number(store.getMeta('haRecent') ?? now - 2 * DAY) - 10 * MINUTE);
 	const recent = await fetch(recentFrom, now, '5minute');
 	if (stopped()) return;
-	store.insertObs(recentRows(recent, elevation, store.timeZone));
+	// The recorder repeats an unchanged value for ever; those periods are not observations.
+	const until = lastHeard() ?? now;
+	store.insertObs(recentRows(recent, elevation, store.timeZone).filter((r) => r.time <= until));
 	store.setMeta('haRecent', String(now));
 
 	const importHours = async (start: number, end: number) => {
@@ -261,8 +301,16 @@ export function startHa(url: string, token: string, store: Store, sink: HaSink):
 	const sample = () => {
 		if (!mapping || !session) return;
 		const now = Date.now();
-		const time = now - (now % MINUTE);
+		// The observation is as old as the newest thing the station said, not as old as this check.
+		const heard = lastHeard() ?? now;
+		const time = heard - (heard % MINUTE);
 		if (time <= sampled) return;
+		// An old reading is recorded once, under its true time, unless something as new is stored.
+		if (now - heard > STALE_AFTER) {
+			if (!logged.has('stale')) console.warn(`[wx] Home Assistant station sensors last reported ${new Date(heard).toISOString()}: station is offline`);
+			logged.add('stale');
+			if ((store.latestObs()?.time ?? 0) >= time) return;
+		} else logged.delete('stale');
 		const airTemp = read('airTemp');
 		const humidity = read('humidity');
 		const stationPressure = read('stationPressure');
@@ -309,11 +357,25 @@ export function startHa(url: string, token: string, store: Store, sink: HaSink):
 		}, extras);
 	};
 
+	/** Newest report among the station sensors that currently have a value; null without timestamps. */
+	const newestOf = (fields: readonly Field[]): number | null => {
+		let newest: number | null = null;
+		for (const field of fields)
+			for (const id of mapping?.[field] ?? []) {
+				const entity = states.get(id);
+				if (!entity || stateValue(entity, FIELDS[field].kind) === null) continue;
+				const at = reportedAt(entity);
+				if (at !== null) newest = Math.max(newest ?? 0, Math.min(at, Date.now()));
+			}
+		return newest;
+	};
+	const lastHeard = () => newestOf(SENSOR_FIELDS);
+
 	const air = () => {
 		const pm25 = read('pm25');
 		if (pm25 === null) return;
 		const aqi = Math.round(read('aqi') ?? pm25ToAqi(pm25));
-		sink.air({ time: Date.now(), aqi, pm25: Math.round(pm25 * 10) / 10, category: aqiCategory(aqi) });
+		sink.air({ time: newestOf(['pm25', 'aqi']) ?? Date.now(), aqi, pm25: Math.round(pm25 * 10) / 10, category: aqiCategory(aqi) });
 	};
 
 	const changed = (id: string, next: HaState | null) => {
@@ -369,22 +431,51 @@ export function startHa(url: string, token: string, store: Store, sink: HaSink):
 
 	let platforms = new Map<string, string>();
 	let forecastDue = 0;
+	const once = (message: string) => {
+		if (logged.has(message)) return;
+		logged.add(message);
+		console.warn(`[wx] ${message}`);
+	};
 	const refreshForecast = async () => {
 		if (!session || !mapping || Date.now() < forecastDue) return;
 		// Soon again after a failure, such as the weather entity still loading.
 		forecastDue = Date.now() + MINUTE;
 		const weather = weatherEntity(platforms);
 		const state = weather ? states.get(weather) : undefined;
-		if (!weather || !state || state.state === 'unavailable') return;
-		const [daily, hourly] = [await session.forecast(weather, 'daily'), await session.forecast(weather, 'hourly')];
-		sink.forecast(parseHaForecast(daily, hourly, state, config.timeZone));
-		forecastDue = Date.now() + 20 * MINUTE;
+		if (!weather || !state || state.state === 'unavailable') {
+			once(`no forecast: ${weather ? `${weather} is ${state ? 'unavailable' : 'not found'}` : 'no weather entity (set HA_WEATHER_ENTITY)'}`);
+			return;
+		}
+		const current = session;
+		const errors: string[] = [];
+		const fetch = async (type: 'daily' | 'twice_daily' | 'hourly') => {
+			try {
+				return await current.forecast(weather, type);
+			} catch (e) {
+				errors.push(`${type}: ${e instanceof Error ? e.message : 'failed'}`);
+				return [];
+			}
+		};
+		let daily = await fetch('daily');
+		if (!daily.length) daily = mergeTwiceDaily(await fetch('twice_daily'), config.timeZone);
+		const hourly = await fetch('hourly');
+		let forecast: Forecast;
+		try {
+			forecast = parseHaForecast(daily, hourly, state, config.timeZone);
+		} catch (e) {
+			const reason = e instanceof Error ? e.message : 'failed';
+			throw new Error(`rejected from ${weather}: ${[reason, ...errors].join('; ')}`);
+		}
+		const absent = [!forecast.hourly.length && 'hourly', !forecast.daily.length && 'daily'].filter(Boolean);
+		if (absent.length) once(`forecast from ${weather} has no usable ${absent.join(' or ')} entries ${errors.join('; ')}`.trim());
+		sink.forecast(forecast);
+		forecastDue = Date.now() + (absent.length ? 5 : 20) * MINUTE;
 	};
 	const refreshHistory = async () => {
 		if (!session || !mapping) return;
 		const current = generation;
 		const units = new Map([...states].map(([id, s]) => [id, s.attributes.unit_of_measurement]));
-		await syncStatistics(session, store, mapping, units, config.stationElevation, () => stopped || current !== generation);
+		await syncStatistics(session, store, mapping, units, config.stationElevation, () => stopped || current !== generation, lastHeard);
 	};
 
 	/** Never overlaps itself; errors are logged, not thrown. */

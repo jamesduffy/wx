@@ -16,7 +16,7 @@ export type Registration = 'stored' | 'full' | 'rejected' | 'unavailable';
 export async function register(
 	store: Store,
 	request: PushSubscribeRequest,
-	options: { keys: VapidKeys; subject: string; welcome: boolean; max?: number },
+	options: { keys: VapidKeys; subject: string; welcome: boolean; max?: number; perDay?: number },
 	send: typeof sendNotification = sendNotification
 ): Promise<Registration> {
 	const { endpoint, keys } = request.subscription;
@@ -24,7 +24,7 @@ export async function register(
 	const unchanged = known?.p256dh === keys.p256dh && known.auth === keys.auth;
 
 	if (options.welcome && !unchanged) {
-		if (!known && store.full(options.max)) return 'full';
+		if (!known && store.full(options)) return 'full';
 		const payload = JSON.stringify({
 			title: 'Duffy WX notifications are on',
 			body: "I'll let you know when the weather turns.",
@@ -43,5 +43,5 @@ export async function register(
 			return refused ? 'rejected' : 'unavailable';
 		}
 	}
-	return store.upsert(request, options.max) ? 'stored' : 'full';
+	return store.upsert(request, options) ? 'stored' : 'full';
 }

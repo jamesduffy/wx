@@ -41,10 +41,19 @@ function placeScene(sceneSvg: string): string {
 	return `<g transform="translate(${x} ${y}) scale(${scale})">${drawing}</g>`;
 }
 
-export function cardSvg(snapshot: Snapshot | null, sceneSvg: string, dayPart: DayPart, timeZone: string): string {
+/**
+ * `condition` is the scene's: it already weighs the rain gauge, lightning and air quality,
+ * and has a value when there is no forecast.
+ */
+export function cardSvg(
+	snapshot: Snapshot | null,
+	sceneSvg: string,
+	dayPart: DayPart,
+	timeZone: string,
+	condition: Condition | undefined = snapshot?.forecast?.condition
+): string {
 	const [top, bottom] = BACKGROUNDS[dayPart];
 	const current = snapshot?.current;
-	const condition = snapshot?.forecast?.condition;
 	const today = snapshot?.forecast?.daily[0];
 
 	const text = (y: number, size: number, value: string, weight = 400, opacity = 1) =>

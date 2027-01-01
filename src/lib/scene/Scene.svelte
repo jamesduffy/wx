@@ -22,7 +22,8 @@
 	let {
 		scene,
 		moment,
-		framed = false
+		framed = false,
+		paused = false
 	}: {
 		scene: SceneState;
 		moment?: { kind: 'strike' | 'rain' | 'gust'; at: number };
@@ -31,6 +32,8 @@
 		 * or clipped group lying wholly off the right or bottom of the canvas.
 		 */
 		framed?: boolean;
+		/** hold her where she is, say while the readings are stale */
+		paused?: boolean;
 	} = $props();
 
 	const uid = $props.id();
@@ -58,6 +61,19 @@
 	let live = $state<{ view: 'side' | 'front'; face: Face; lookBack: boolean } | null>(null);
 	const look = $derived(live ?? still);
 	let running = $state(true);
+	let resync = () => {};
+	$effect(() => {
+		void [paused, scene.setting, scene.mood];
+		untrack(() => resync());
+	});
+
+	/** Things she can walk behind, and the line on the floor where each one stands. */
+	const furniture = $derived([
+		...(scene.setting === 'window'
+			? [{ name: 'chair', y: SPOTS.chair.y }, { name: 'bed', y: SPOTS.bed.y }, { name: 'basket', y: 428 }]
+			: []),
+		...(scene.mood === 'hot' ? [{ name: 'pool', y: SPOTS.pool.y }] : [])
+	]);
 	let svg: SVGSVGElement;
 
 	const leaves = Array.from({ length: 16 }, (_, i) => ({
@@ -185,6 +201,9 @@
 			set(part('bed-front'), 'opacity', near(SPOTS.bed) ? 1 : 0);
 			set(part('pool-front'), 'opacity', near(SPOTS.pool) ? 1 : 0);
 
+			for (const { name, y } of furniture)
+				set(part(`${name}-over`), 'display', state.lift < 4 && state.y < y - 4 ? 'inline' : 'none');
+
 			// Head and nose in world space, for things that hang around them.
 			const hx = x + state.facing * k * (turn?.x ?? p.headAt[0]);
 			const hy = ground - frame.air + k * p.headAt[1];
@@ -264,8 +283,15 @@
 		};
 
 		const sync = () => {
-			const go = onScreen && !document.hidden && !calm.matches;
+			const go = onScreen && !document.hidden && !calm.matches && !paused;
 			running = go || calm.matches;
+			// Held still, she must still move house when the scene does.
+			if (!go && !calm.matches && scene.setting !== setting) {
+				setting = scene.setting;
+				mood = scene.mood;
+				state = start();
+				draw(tick(state, 0.016, mood, bounds, Math.random, 0), 0.016);
+			}
 			cancelAnimationFrame(frameId);
 			previous = 0;
 			if (go) frameId = requestAnimationFrame(loop);
@@ -278,8 +304,8 @@
 			const scale = Math.min(width / VIEW.width, height / VIEW.height);
 			halfWidth = Math.min(520, width / scale / 2);
 			const middle = VIEW.x + VIEW.width / 2;
-			bounds.min = middle - halfWidth + 80;
-			bounds.max = middle + halfWidth - 80;
+			bounds.min = middle - halfWidth + 96;
+			bounds.max = middle + halfWidth - 96;
 		});
 		size.observe(svg);
 		const seeing = new IntersectionObserver(([entry]) => {
@@ -289,9 +315,11 @@
 		seeing.observe(svg);
 		document.addEventListener('visibilitychange', sync);
 		calm.addEventListener('change', sync);
+		resync = sync;
 		sync();
 
 		return () => {
+			resync = () => {};
 			cancelAnimationFrame(frameId);
 			size.disconnect();
 			seeing.disconnect();
@@ -320,6 +348,12 @@
 	<g data-part="dog" transform="translate({spot.x} {spot.y - spot.lift}) scale({spot.facing * stillScale} {stillScale})">
 		<Dog pose={stillPose} outfit={scene.outfit} uid="{uid}-dog" t={dogTone} view={look.view} face={look.face} lookBack={look.lookBack} />
 	</g>
+
+	{#if !framed}
+		{#each furniture as { name } (name)}
+			<use href="#{uid}-{name}" data-part="{name}-over" display="none" />
+		{/each}
+	{/if}
 
 	{#if indoors}
 		<g data-part="chair-front" opacity={inChair ? 1 : 0} transform="translate({SPOTS.chair.x} {SPOTS.chair.y})">

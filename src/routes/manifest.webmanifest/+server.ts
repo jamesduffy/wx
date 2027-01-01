@@ -1,5 +1,7 @@
+import { version } from '$app/env';
+
 const icon = (file: string, size: number, purpose = 'any') => ({
-	src: `/icons/${file}`,
+	src: `/icons/${file}?v=${version}`,
 	sizes: `${size}x${size}`,
 	type: 'image/png',
 	purpose

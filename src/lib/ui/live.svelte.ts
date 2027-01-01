@@ -9,6 +9,10 @@ export class Live {
 	moment: Moment | undefined = $state();
 	connected = $state(false);
 	now = $state(0);
+	/** True when the browser is offline or the site cannot be reached. */
+	offline = $state(false);
+	/** Bumped when the page returns to the foreground, so charts and records refetch. */
+	epoch = $state(0);
 
 	constructor(initial: Snapshot | null) {
 		this.snapshot = initial;
@@ -17,10 +21,12 @@ export class Live {
 
 	async refresh() {
 		try {
-			const res = await fetch('/api/snapshot');
+			const res = await fetch('/api/snapshot', { signal: AbortSignal.timeout(10_000) });
 			if (res.ok) this.snapshot = await res.json();
+			this.offline = !res.ok;
 		} catch {
 			// Keep the last known reading; its age is shown.
+			this.offline = true;
 		}
 	}
 
@@ -44,11 +50,13 @@ export class Live {
 				});
 			source.onopen = () => {
 				this.connected = true;
+				this.offline = false;
 				delay = 2000;
 				void this.refresh();
 			};
 			source.onerror = () => {
 				this.connected = false;
+				void this.refresh();
 				// The browser retries dropped streams itself, but gives up after an HTTP error.
 				if (source?.readyState === EventSource.CLOSED) {
 					retry = setTimeout(connect, delay);
@@ -80,8 +88,17 @@ export class Live {
 		this.now = Date.now();
 		const tick = setInterval(() => (this.now = Date.now()), 1000);
 		const poll = setInterval(() => void this.refresh(), 5 * 60_000);
-		const visible = () => document.visibilityState === 'visible' && void this.refresh();
+		const visible = () => {
+			if (document.visibilityState !== 'visible') return;
+			this.now = Date.now();
+			this.epoch += 1;
+			void this.refresh();
+		};
+		const gone = () => (this.offline = true);
 		document.addEventListener('visibilitychange', visible);
+		window.addEventListener('online', visible);
+		window.addEventListener('offline', gone);
+		if (!navigator.onLine) this.offline = true;
 
 		return () => {
 			stopped = true;
@@ -89,6 +106,8 @@ export class Live {
 			clearInterval(tick);
 			clearInterval(poll);
 			document.removeEventListener('visibilitychange', visible);
+			window.removeEventListener('online', visible);
+			window.removeEventListener('offline', gone);
 			source?.close();
 		};
 	}

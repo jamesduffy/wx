@@ -114,12 +114,15 @@ export function iconCondition(icon: unknown, text?: unknown): Condition {
 	return 'clear';
 }
 
-/** Allow-list mapping of better_forecast (requested in metric units). */
+/**
+ * Allow-list mapping of better_forecast (requested in metric units). Either list may be missing,
+ * not both. A chance of precipitation the provider does not give is null, never zero.
+ */
 export function parseForecast(body: unknown, now = Date.now()): Forecast {
 	const b = body as Json;
 	const rawDaily: Json[] = b?.forecast?.daily ?? [];
 	const rawHourly: Json[] = b?.forecast?.hourly ?? [];
-	if (!rawDaily.length || !rawHourly.length) throw new Error('forecast response without data');
+	if (!rawDaily.length && !rawHourly.length) throw new Error('forecast response without data');
 	// A missing value takes the previous entry's; entries before any value exists are dropped.
 	const carry = () => {
 		const last: Record<string, number> = {};
@@ -128,45 +131,55 @@ export function parseForecast(body: unknown, now = Date.now()): Forecast {
 			return Object.keys(values).every((k) => k in last) ? { ...last } : null;
 		};
 	};
+	const optional = () => {
+		let last: number | null = null;
+		return (v: unknown) => (last = num(v) ?? last);
+	};
 	const hourValues = carry();
-	const hourly: HourForecast[] = rawHourly
-		.filter((h) => h.time * 1000 > now - 3_600_000)
-		.slice(0, 48)
-		.flatMap((h) => {
-			const v = hourValues({
-				airTemp: h.air_temperature, precipProbability: h.precip_probability,
-				windAvg: h.wind_avg, windDir: h.wind_direction
-			});
-			if (!v) return [];
-			return [{
-				time: h.time * 1000,
-				condition: iconCondition(h.icon, h.conditions),
-				airTemp: v.airTemp,
-				precipProbability: v.precipProbability,
-				windAvg: v.windAvg,
-				windDir: v.windDir
-			}];
-		});
+	const hourChance = optional();
+	const upcoming = rawHourly.filter((h) => h.time * 1000 > now - 3_600_000).slice(0, 48);
+	const hourly: HourForecast[] = upcoming.flatMap((h) => {
+		const precipProbability = hourChance(h.precip_probability);
+		const v = hourValues({ airTemp: h.air_temperature, windAvg: h.wind_avg, windDir: h.wind_direction });
+		if (!v) return [];
+		return [{
+			time: h.time * 1000,
+			condition: iconCondition(h.icon, h.conditions),
+			airTemp: v.airTemp,
+			precipProbability,
+			windAvg: v.windAvg,
+			windDir: v.windDir
+		}];
+	});
 	// Daily highs and lows are never borrowed from another day.
-	const rain = carry();
+	const dayChance = optional();
 	const daily: DayForecast[] = rawDaily.slice(0, 10).flatMap((d) => {
-		const v = rain({ precipProbability: d.precip_probability });
+		const precipProbability = dayChance(d.precip_probability);
 		const high = num(d.air_temp_high);
 		const low = num(d.air_temp_low);
-		if (!v || high === null || low === null) return [];
+		if (high === null || low === null) return [];
 		return [{
 			time: d.day_start_local * 1000,
 			condition: iconCondition(d.icon, d.conditions),
 			high,
 			low,
-			precipProbability: v.precipProbability,
+			precipProbability,
 			sunrise: (num(d.sunrise) ?? 0) * 1000, // replaced before publishing
 			sunset: (num(d.sunset) ?? 0) * 1000
 		}];
 	});
-	if (!hourly.length || !daily.length) throw new Error('forecast response without usable values');
+	if (!hourly.length && !daily.length) {
+		const missing = (rows: Json[], keys: string[]) =>
+			keys.filter((k) => rows.every((r) => num(r[k]) === null)).join(', ') || 'nothing in every entry';
+		throw new Error(
+			'forecast response without usable values: ' +
+			`${upcoming.length} upcoming hourly entries (missing ${missing(upcoming, ['air_temperature', 'wind_avg', 'wind_direction'])}), ` +
+			`${rawDaily.length} daily entries (missing ${missing(rawDaily, ['air_temp_high', 'air_temp_low'])})`
+		);
+	}
 	const c = b.current_conditions;
-	return { fetchedAt: now, condition: c?.icon ? iconCondition(c.icon, c.conditions) : hourly[0].condition, hourly, daily };
+	const condition = c?.icon ? iconCondition(c.icon, c.conditions) : (hourly[0] ?? daily[0]).condition;
+	return { fetchedAt: now, condition, hourly, daily };
 }
 
 export class TempestRest {

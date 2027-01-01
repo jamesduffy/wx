@@ -13,6 +13,16 @@ services:
     image: ghcr.io/${GHCR_OWNER:-jamesduffy}/duffy-wx:${IMAGE_TAG:-latest}
     restart: unless-stopped
     init: true
+    # Least privilege: the app writes only to the /data volume and /tmp.
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: "${APP_MEM_LIMIT:-512m}"
+    pids_limit: 200
     # Host networking is what lets the app hear the hub's broadcasts.
     network_mode: host
     environment:

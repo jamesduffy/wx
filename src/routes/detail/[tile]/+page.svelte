@@ -1,29 +1,44 @@
 <script lang="ts">
+	import { afterNavigate, goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import type { Metric, Range, Records } from '#lib/types.ts';
 	import { useLive } from '#lib/ui/app-context.ts';
-	import { aqiLabel, compass, deg, fmtDateTime, fmtTime, metricFormat, metricInfo, moonName, num, uvLabel, withUnit } from '#lib/ui/format.ts';
+	import { aqiLabel, compass, deg, fmtDate, fmtDateTime, fmtTime, isCalm, metricFormat, metricInfo, moonName, num, uvLabel, withUnit } from '#lib/ui/format.ts';
 	import HistoryChart from '#lib/ui/HistoryChart.svelte';
 	import Moon from '#lib/ui/Moon.svelte';
 	import RangePicker from '#lib/ui/RangePicker.svelte';
 	import { useSettings } from '#lib/ui/settings.svelte.ts';
 	import SunArc from '#lib/ui/SunArc.svelte';
 	import { tiles } from '#lib/ui/tiles.ts';
-	import { onMount } from 'svelte';
+	import { isDailyTotal, readRange } from '#lib/ui/query.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 	const live = useLive();
 	const settings = useSettings();
 
-	let range = $state<Range>('24h');
+	const range = $derived(readRange(page.url, '24h'));
+	const setRange = (r: Range) =>
+		goto(`?range=${r}`, { replace: true, reset: false });
+
+	// "Back" returns to wherever in the app you came from; a direct visit goes home.
+	let cameFromApp = false;
+	afterNavigate(({ from, to }) => {
+		if (from && from.url.pathname !== to?.url.pathname) cameFromApp = true;
+	});
+	function back(e: MouseEvent) {
+		if (!cameFromApp || e.metaKey || e.ctrlKey || e.shiftKey) return;
+		e.preventDefault();
+		history.back();
+	}
+
 	let records = $state.raw<Records | null>(null);
-	onMount(async () => {
-		try {
-			const res = await fetch('/api/records');
-			if (res.ok) records = await res.json();
-		} catch {
-			// Records are optional here.
-		}
+	$effect(() => {
+		live.epoch; // Refetch on returning to the page.
+		fetch('/api/records', { cache: 'no-cache' })
+			.then((res) => (res.ok ? res.json() : null))
+			.then((r) => (records = r ?? records))
+			.catch(() => {}); // Records are optional here.
 	});
 
 	const tile = $derived(tiles[data.tile]);
@@ -57,7 +72,8 @@
 				return [['Now', deg(c.airTemp, u)], ['Feels like', deg(c.feelsLike, u)], ['Wet bulb', deg(c.wetBulb, u)], ['Delta T', c.deltaT === null ? '—' : `${num(u === 'us' ? c.deltaT * 1.8 : c.deltaT, 1)}°`], ['Air density', `${num(c.airDensity, 3)} kg/m³`]];
 			case 'wind': {
 				const w = live.wind;
-				return [['Now', withUnit(w?.speed, 'speed', u)], ['Direction', w ? `${compass(w.dir)} (${num(w.dir)}°)` : '—'], ['Average', withUnit(c.windAvg, 'speed', u)], ['Gust', withUnit(c.windGust, 'speed', u)], ['Lull', withUnit(c.windLull, 'speed', u)]];
+				const calm = w ? isCalm(w.speed, u) : false;
+				return [['Now', calm ? 'Calm' : withUnit(w?.speed, 'speed', u)], ['Direction', w && !calm ? `${compass(w.dir)} (${num(w.dir)}°)` : '—'], ['Average', withUnit(c.windAvg, 'speed', u)], ['Gust', withUnit(c.windGust, 'speed', u)], ['Lull', withUnit(c.windLull, 'speed', u)]];
 			}
 			case 'rain':
 				return [['Today', withUnit(c.rainToday, 'rain', u)], ['Yesterday', withUnit(c.rainYesterday, 'rain', u)], ['Rate', withUnit(c.rainRate, 'rainRate', u)]];
@@ -79,7 +95,7 @@
 
 <div class="page">
 	<div>
-		<a href="/">‹ Back</a>
+		<a class="back" href="/" onclick={back}>‹ Back</a>
 		<h1>{tile.title}</h1>
 	</div>
 
@@ -104,7 +120,7 @@
 	</section>
 
 	{#if tile.metrics.length}
-		<RangePicker bind:range />
+		<RangePicker {range} onchange={setRange} />
 		{#each tile.metrics as metric (metric)}
 			<section class="card">
 				<h2>{metricInfo[metric].label}</h2>
@@ -118,7 +134,7 @@
 			<h2>Records</h2>
 			<dl class="facts">
 				{#each related as r (r.key)}
-					<div><dt>{r.label}</dt><dd>{metricFormat(r.value, r.metric, u)}</dd><dt>{fmtDateTime(r.time, tz)}</dt></div>
+					<div><dt>{r.label}</dt><dd>{metricFormat(r.value, r.metric, u)}</dd><dt>{isDailyTotal(r.key) ? fmtDate(r.time, tz) : fmtDateTime(r.time, tz)}</dt></div>
 				{/each}
 			</dl>
 		</section>
@@ -131,5 +147,6 @@
 </div>
 
 <style>
+	.back { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
 	.moon { display: flex; justify-content: center; margin-top: 12px; }
 </style>

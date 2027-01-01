@@ -35,7 +35,7 @@ export interface HourForecast {
 	time: number;
 	condition: Condition;
 	airTemp: number;
-	precipProbability: number; // %
+	precipProbability: number | null; // %; null when the provider gives no chance
 	windAvg: number;
 	windDir: number;
 }
@@ -45,7 +45,7 @@ export interface DayForecast {
 	condition: Condition;
 	high: number;
 	low: number;
-	precipProbability: number;
+	precipProbability: number | null;
 	sunrise: number;
 	sunset: number;
 }

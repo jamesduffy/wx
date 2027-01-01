@@ -1,27 +1,42 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import type { History, Metric, Range } from '../types';
+	import { useLive } from './app-context';
+	import { niceScale, timeDomain, timeTickLabel, timeTicks } from './chart';
 	import { fmtDate, fmtDateTime, metricFormat, metricInfo, metricUnit, metricValue, num } from './format';
 	import { useSettings } from './settings.svelte';
 
 	let { metric, range }: { metric: Metric; range: Range } = $props();
 	const settings = useSettings();
+	const live = useLive();
 
 	let data = $state.raw<History | null>(null);
+	let fetchedAt = $state(0);
 	let failed = $state(false);
 	let hover = $state<number | null>(null);
 	let width = $state(600);
+	let loaded = '';
 
 	$effect(() => {
 		const url = `/api/history?metric=${metric}&range=${range}`;
+		live.epoch; // Refetch on returning to the page, keeping the old line meanwhile.
 		const abort = new AbortController();
-		data = null;
-		failed = false;
-		hover = null;
-		fetch(url, { signal: abort.signal })
+		untrack(() => {
+			if (url !== loaded) {
+				data = null;
+				hover = null;
+			}
+			failed = false;
+		});
+		fetch(url, { signal: abort.signal, cache: 'no-cache' })
 			.then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
-			.then((h: History) => (data = h))
+			.then((h: History) => {
+				data = h;
+				loaded = url;
+				fetchedAt = Date.now();
+			})
 			.catch(() => {
-				if (!abort.signal.aborted) failed = true;
+				if (!abort.signal.aborted && untrack(() => !data)) failed = true;
 			});
 		return () => abort.abort();
 	});
@@ -38,41 +53,39 @@
 			? { min: Math.min(...points.map((p) => p.avg)), avg: total / points.length, max: Math.max(...points.map((p) => p.avg)), total }
 			: { min: Math.min(...points.map((p) => p.min)), avg: total / points.length, max: Math.max(...points.map((p) => p.max)), total };
 	});
-	const domain = $derived.by(() => {
-		if (!stats) return [0, 1];
-		let lo = info.bars ? 0 : conv(stats.min);
-		let hi = conv(stats.max);
-		if (hi - lo < 1e-6) hi = lo + 1;
-		if (!info.bars) {
-			const pad = (hi - lo) * 0.08;
-			lo -= pad;
-			hi += pad;
-		}
-		return [lo, hi];
-	});
-	const t0 = $derived(points[0]?.time ?? 0);
-	const t1 = $derived((points.at(-1)?.time ?? 1) + (info.bars ? (data?.bucketMs ?? 0) : 0));
+	// Only temperatures can go below zero.
+	const signed = $derived(info.kind === 'temp');
+	const scale = $derived(
+		niceScale(
+			!stats ? 0 : info.bars ? 0 : conv(stats.min),
+			!stats ? 1 : conv(stats.max),
+			signed ? -Infinity : 0,
+			metric === 'humidity' ? 100 : Infinity
+		)
+	);
+	const xDomain = $derived(
+		points.length
+			? timeDomain(data!.range, points[0].time, points.at(-1)!.time + (info.bars ? data!.bucketMs : 0), fetchedAt)
+			: [0, 1]
+	);
+	const t0 = $derived(xDomain[0]);
+	const t1 = $derived(xDomain[1]);
 	const x = (t: number) => L + ((t - t0) / (t1 - t0 || 1)) * (width - L - R);
-	const y = (v: number) => T + (1 - (conv(v) - domain[0]) / (domain[1] - domain[0])) * (H - T - B);
+	const toY = (v: number) => T + (1 - (v - scale.lo) / (scale.hi - scale.lo || 1)) * (H - T - B);
+	const y = (v: number) => toY(conv(v));
+	// Break the line across gaps in the record.
+	const gapBefore = (i: number) => i === 0 || points[i].time - points[i - 1].time > (data?.bucketMs ?? Infinity) * 2.5;
 	const line = (key: 'min' | 'avg' | 'max') =>
-		points
-			.map((p, i) => {
-				// Break the line across gaps in the record.
-				const gap = i === 0 || p.time - points[i - 1].time > (data?.bucketMs ?? Infinity) * 2.5;
-				return `${gap ? 'M' : 'L'}${x(p.time).toFixed(1)} ${y(p[key]).toFixed(1)}`;
-			})
-			.join('');
+		points.map((p, i) => `${gapBefore(i) ? 'M' : 'L'}${x(p.time).toFixed(1)} ${y(p[key]).toFixed(1)}`).join('');
+	// A point with no neighbours would draw no line at all.
+	const lone = $derived(points.filter((_, i) => gapBefore(i) && (i === points.length - 1 || gapBefore(i + 1))));
 	const band = $derived(
 		points.length
 			? `M${points.map((p) => `${x(p.time).toFixed(1)} ${y(p.max).toFixed(1)}`).join('L')}L${[...points].reverse().map((p) => `${x(p.time).toFixed(1)} ${y(p.min).toFixed(1)}`).join('L')}Z`
 			: ''
 	);
-	const barW = $derived(Math.max(1, ((data?.bucketMs ?? 0) / (t1 - t0 || 1)) * (width - L - R) - 1));
-	const ticks = $derived([0, 0.5, 1].map((f) => domain[0] + f * (domain[1] - domain[0])));
-	const tickDigits = $derived(domain[1] - domain[0] < 3 ? 2 : 0);
-	// Ticks sit at the bottom, middle and top of the plot.
-	const tickY = (i: number) => T + (1 - i / 2) * (H - T - B);
-	const axisTime = (t: number) => (range === '24h' ? fmtDateTime(t, settings.timeZone) : fmtDate(t, settings.timeZone));
+	const barW = $derived(Math.max(2, ((data?.bucketMs ?? 0) / (t1 - t0 || 1)) * (width - L - R) - 1));
+	const xTicks = $derived(timeTicks(t0, t1, width < 480 ? 4 : 6));
 
 	function move(e: PointerEvent) {
 		const px = e.clientX - (e.currentTarget as SVGElement).getBoundingClientRect().left;
@@ -82,6 +95,10 @@
 		});
 		hover = best;
 	}
+	// A finger leaving the screen keeps the value up; only a mouse clears it.
+	const leave = (e: PointerEvent) => {
+		if (e.pointerType === 'mouse') hover = null;
+	};
 	const shown = $derived(hover === null ? null : points[hover]);
 </script>
 
@@ -99,13 +116,13 @@
 				<strong>{metricFormat(shown.avg, metric, settings.units)}</strong>
 				{#if !info.bars}<span class="muted">({metricFormat(shown.min, metric, settings.units)} to {metricFormat(shown.max, metric, settings.units)})</span>{/if}
 			{:else}
-				<span class="muted">{info.label}{unit ? ` (${unit})` : ''}{info.bars ? ', total per interval' : ', average with min–max band'}</span>
+				<span class="muted">{info.label}{unit && unit !== 'strikes' && unit !== 'AQI' ? ` (${unit})` : ''}{info.bars ? ', total per interval' : ', average with min–max band'}</span>
 			{/if}
 		</figcaption>
-		<svg {width} height={H} role="img" aria-label="{info.label} over {range}: low {metricFormat(stats.min, metric, settings.units)}, high {metricFormat(stats.max, metric, settings.units)}" onpointermove={move} onpointerdown={move} onpointerleave={() => (hover = null)}>
-			{#each ticks as v, i (v)}
-				<line class="grid" x1={L} x2={width - R} y1={tickY(i)} y2={tickY(i)} />
-				<text x={L - 6} y={tickY(i) + 4} text-anchor="end">{num(v, tickDigits)}</text>
+		<svg {width} height={H} role="img" aria-label="{info.label} over {range}: low {metricFormat(stats.min, metric, settings.units)}, high {metricFormat(stats.max, metric, settings.units)}" onpointermove={move} onpointerdown={move} onpointerleave={leave}>
+			{#each scale.ticks as v (v)}
+				<line class="grid" x1={L} x2={width - R} y1={toY(v)} y2={toY(v)} />
+				<text x={L - 6} y={toY(v) + 4} text-anchor="end">{num(v, scale.digits)}</text>
 			{/each}
 			{#if info.bars}
 				{#each points as p (p.time)}
@@ -114,16 +131,22 @@
 			{:else}
 				<path class="band" d={band} />
 				<path class="line" d={line('avg')} />
+				{#each lone as p (p.time)}<circle class="dot" cx={x(p.time)} cy={y(p.avg)} r="4" />{/each}
 			{/if}
 			{#if shown}<line class="cursor" x1={x(shown.time)} x2={x(shown.time)} y1={T} y2={H - B} />{/if}
-			<text x={L} y={H - 6}>{axisTime(t0)}</text>
-			<text x={width - R} y={H - 6} text-anchor="end">{axisTime(points.at(-1)!.time)}</text>
+			{#each xTicks as t, i (i)}
+				<text x={x(t)} y={H - 6} text-anchor={i === 0 ? 'start' : i === xTicks.length - 1 ? 'end' : 'middle'}>{timeTickLabel(t, t1 - t0, settings.timeZone)}</text>
+			{/each}
 		</svg>
 		<dl>
-			<div><dt>Min</dt><dd>{metricFormat(stats.min, metric, settings.units)}</dd></div>
-			<div><dt>Average</dt><dd>{metricFormat(stats.avg, metric, settings.units)}</dd></div>
-			<div><dt>Max</dt><dd>{metricFormat(stats.max, metric, settings.units)}</dd></div>
-			{#if info.bars}<div><dt>Total</dt><dd>{metricFormat(stats.total, metric, settings.units)}</dd></div>{/if}
+			{#if info.bars}
+				<div><dt>Total</dt><dd>{metricFormat(stats.total, metric, settings.units)}</dd></div>
+				<div><dt>Max per interval</dt><dd>{metricFormat(stats.max, metric, settings.units)}</dd></div>
+			{:else}
+				<div><dt>Min</dt><dd>{metricFormat(stats.min, metric, settings.units)}</dd></div>
+				<div><dt>Average</dt><dd>{metricFormat(stats.avg, metric, settings.units)}</dd></div>
+				<div><dt>Max</dt><dd>{metricFormat(stats.max, metric, settings.units)}</dd></div>
+			{/if}
 		</dl>
 	{/if}
 </figure>
@@ -131,13 +154,13 @@
 <style>
 	figure { margin: 0; min-width: 0; }
 	figcaption { font-size: 0.85rem; min-height: 1.4rem; }
-	svg { display: block; touch-action: pan-y; }
+	svg { display: block; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 	text { font-size: 11px; fill: var(--muted); }
 	.grid { stroke: var(--line); }
 	.cursor { stroke: var(--text); stroke-dasharray: 2 3; }
 	.band { fill: var(--accent); opacity: 0.18; }
 	.line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-	rect { fill: var(--accent); }
+	rect, .dot { fill: var(--accent); }
 	.state { height: 200px; display: grid; place-content: center; color: var(--muted); }
 	dl { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 8px 0 0; }
 	dt { font-size: 0.75rem; color: var(--muted); }

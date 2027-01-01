@@ -19,14 +19,18 @@
 <div class="scroll" tabindex="0" role="region" aria-label="Next 24 hours, scrollable">
 	<div class="strip" style:width="{next.length * W}px">
 		<ol>
-			{#each next as h, i (h.time)}
+			{#each next as h (h.time)}
 				<li style:width="{W}px">
-					<span class="muted">{i === 0 ? 'Now' : fmtHour(h.time, settings.timeZone)}</span>
+					<span class="muted">{h.time <= now && now < h.time + 3_600_000 ? 'Now' : fmtHour(h.time, settings.timeZone)}</span>
 					<WeatherIcon condition={h.condition} night={isNight(h.time)} />
 					<span class="curve-gap"><span class="temp" style:top="{y(h.airTemp) - 20}px">{deg(h.airTemp, settings.units)}</span></span>
-					<span class={["pop", h.precipProbability < 10 && "dim"]}>
-						<span class="bar"><i style:height="{h.precipProbability}%"></i></span>
-						{Math.round(h.precipProbability)}%<span class="sr-only"> chance of rain</span>
+					<span class={["pop", (h.precipProbability ?? 0) < 10 && "dim"]}>
+						<span class="bar"><i style:height="{h.precipProbability ?? 0}%"></i></span>
+						{#if h.precipProbability == null}
+							<span aria-hidden="true">—</span><span class="sr-only">Chance of rain unknown</span>
+						{:else}
+							{Math.round(h.precipProbability)}%<span class="sr-only"> chance of rain</span>
+						{/if}
 					</span>
 				</li>
 			{/each}

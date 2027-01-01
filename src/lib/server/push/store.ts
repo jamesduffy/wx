@@ -4,6 +4,9 @@ import { DatabaseSync } from 'node:sqlite';
 import type { PushSubscribeRequest } from '../../types';
 
 export const MAX_SUBSCRIPTIONS = 1000;
+/** New subscriptions accepted in any 24 hours, from everyone together. */
+export const MAX_NEW_PER_DAY = 50;
+const DAY = 24 * 60 * 60_000;
 /** Consecutive failures before a subscription is dropped: requests refused, then anything else. */
 const MAX_REFUSED = 3;
 const MAX_FAILED = 10;
@@ -25,6 +28,7 @@ export class Store {
 				quiet_end INTEGER,
 				failures INTEGER NOT NULL DEFAULT 0
 			);
+			CREATE TABLE IF NOT EXISTS signups (at INTEGER NOT NULL);
 			CREATE TABLE IF NOT EXISTS cooldowns (key TEXT PRIMARY KEY, sent INTEGER NOT NULL);
 		`);
 		const columns = this.db.prepare('PRAGMA table_info(subscriptions)').all() as { name: string }[];
@@ -40,9 +44,13 @@ export class Store {
 			| undefined;
 	}
 
-	full(max = MAX_SUBSCRIPTIONS): boolean {
-		const row = this.db.prepare('SELECT COUNT(*) AS n FROM subscriptions').get() as { n: number };
-		return row.n >= max;
+	/** True when no new subscription can be taken: the list or today's allowance is used up. */
+	full({ max = MAX_SUBSCRIPTIONS, perDay = MAX_NEW_PER_DAY, now = Date.now() } = {}): boolean {
+		const count = (sql: string, ...args: number[]) => (this.db.prepare(sql).get(...args) as { n: number }).n;
+		return (
+			count('SELECT COUNT(*) AS n FROM subscriptions') >= max ||
+			count('SELECT COUNT(*) AS n FROM signups WHERE at > ?', now - DAY) >= perDay
+		);
 	}
 
 	/** Records a delivery outcome: null for success, otherwise the HTTP status (0 if none). */
@@ -60,10 +68,19 @@ export class Store {
 		if (row && row.failures >= limit) this.remove(endpoint);
 	}
 
-	/** Returns false when the subscription cap is reached. Updating an existing one always works. */
-	upsert(req: PushSubscribeRequest, max = MAX_SUBSCRIPTIONS): boolean {
+	/** Returns false when a new subscription cannot be taken. Updating an existing one always works. */
+	upsert(req: PushSubscribeRequest, limits: { max?: number; perDay?: number; now?: number } = {}): boolean {
 		const { endpoint, keys } = req.subscription;
-		if (!this.keysFor(endpoint) && this.full(max)) return false;
+		const now = limits.now ?? Date.now();
+		if (!this.keysFor(endpoint)) {
+			// the same browser keys under another address are the same device: replace, don't add
+			const replaced = this.db.prepare('DELETE FROM subscriptions WHERE p256dh = ?').run(keys.p256dh).changes;
+			if (!replaced) {
+				if (this.full({ ...limits, now })) return false;
+				this.db.prepare('DELETE FROM signups WHERE at <= ?').run(now - DAY);
+				this.db.prepare('INSERT INTO signups VALUES (?)').run(now);
+			}
+		}
 		this.db
 			.prepare(
 				'INSERT OR REPLACE INTO subscriptions (endpoint, p256dh, auth, kinds, quiet_start, quiet_end) VALUES (?, ?, ?, ?, ?, ?)'

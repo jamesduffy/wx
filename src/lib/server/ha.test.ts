@@ -1,13 +1,13 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { bus } from './bus';
 import { getSnapshot, getStationInfo, getStore, startCollector, stopCollector } from './collector';
 import { config } from './config';
 import { Store, type Obs } from './db';
-import { hourlyStats, parseHaForecast, seriesFrom } from './ha';
+import { hourlyStats, mergeTwiceDaily, parseHaForecast, seriesFrom } from './ha';
 import { socketUrl } from './ha-client';
 import { mapEntities, stateValue, toBase, type HaState, type RegistryEntry } from './ha-map';
 
@@ -59,7 +59,7 @@ const forecastRows = (type: string) => Array.from({ length: type === 'daily' ? 5
 }));
 
 /** Just enough of the WebSocket API. Records every command it is sent. */
-function fakeHa(token: string) {
+function fakeHa(token: string, reported?: string) {
 	const server = new WebSocketServer({ port: 0 });
 	const commands: Record<string, any>[] = [];
 	let client: WebSocket | null = null;
@@ -75,7 +75,7 @@ function fakeHa(token: string) {
 			const reply = (result: unknown) => ws.send(JSON.stringify({ id: m.id, type: 'result', success: true, result }));
 			if (m.type === 'ping') ws.send(JSON.stringify({ id: m.id, type: 'pong' }));
 			else if (m.type === 'subscribe_events') (subscription = m.id), reply(null);
-			else if (m.type === 'get_states') reply(states());
+			else if (m.type === 'get_states') reply(states().map((s) => (reported ? { ...s, last_updated: reported } : s)));
 			else if (m.type === 'config/entity_registry/list') reply(registry);
 			else if (m.type === 'call_service')
 				reply({ response: { [m.target.entity_id]: { forecast: forecastRows(m.service_data.type) } } });
@@ -99,10 +99,11 @@ function fakeHa(token: string) {
 	return {
 		url: () => `http://127.0.0.1:${(server.address() as { port: number }).port}`,
 		commands,
-		change(entity: string, value: string, unit?: string, extra?: Record<string, unknown>) {
+		reported,
+		change(entity: string, value: string, unit?: string, extra?: Record<string, unknown>, at?: string) {
 			client!.send(JSON.stringify({
 				id: subscription, type: 'event',
-				event: { event_type: 'state_changed', data: { entity_id: entity, new_state: state(entity, value, unit, extra) } }
+				event: { event_type: 'state_changed', data: { entity_id: entity, new_state: { ...state(entity, value, unit, extra), last_updated: at } } }
 			}));
 		},
 		close() {
@@ -253,4 +254,75 @@ describe('Home Assistant mode', () => {
 		for (const c of ha.commands.filter((c) => c.type === 'call_service'))
 			expect([c.domain, c.service, c.return_response]).toEqual(['weather', 'get_forecasts', true]);
 	});
+});
+
+describe('forecasts from weather entities that give less', () => {
+	const weather = states().at(-2)!;
+	const without = (rows: object[], ...keys: string[]) =>
+		rows.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !keys.includes(k))));
+	const parse = (daily: object[], hourly: object[]) => parseHaForecast(daily as any, hourly as any, weather, TZ, thisHour);
+
+	it('leaves the chance of precipitation unknown, not zero', () => {
+		const f = parse(without(forecastRows('daily'), 'precipitation_probability'),
+			without(forecastRows('hourly'), 'precipitation_probability'));
+		expect(f.daily).toHaveLength(5);
+		expect(f.hourly).toHaveLength(30);
+		expect([f.daily[0].precipProbability, f.hourly[0].precipProbability]).toEqual([null, null]);
+	});
+
+	it('accepts either list alone and says why it rejects both', () => {
+		expect(parse([], forecastRows('hourly')).daily).toEqual([]);
+		expect(parse(forecastRows('daily'), []).hourly).toEqual([]);
+		expect(() => parse([], [])).toThrow('without data');
+		expect(() => parse(without(forecastRows('daily'), 'templow'), without(forecastRows('hourly'), 'wind_bearing')))
+			.toThrow(/missing wind_direction\).*missing air_temp_low/);
+	});
+
+	it('merges day and night entries into days', () => {
+		const at = (time: string) => `2026-07-0${time}-07:00`;
+		const merged = mergeTwiceDaily([
+			{ datetime: at('1T18:00:00'), is_daytime: false, temperature: 50 },
+			{ datetime: at('2T06:00:00'), is_daytime: true, temperature: 80, precipitation_probability: null },
+			{ datetime: at('2T18:00:00'), is_daytime: false, temperature: 55, precipitation_probability: 40 },
+			{ datetime: at('3T06:00:00'), is_daytime: true, temperature: 78 }
+		], TZ);
+		expect(merged.map((d) => [d.temperature, d.templow, d.precipitation_probability])).toEqual([[80, 55, 40], [78, undefined, null]]);
+	});
+});
+
+describe('a station that has stopped reporting', () => {
+	const ha = fakeHa('good-token', new Date(Date.now() - 3 * HOUR).toISOString());
+	const dir = mkdtempSync(join(tmpdir(), 'wx-ha-stale-'));
+	const { mock: _, ...before } = { ...config };
+	// Installed when the tests run, so they do not replace the spies of the tests above.
+	let spies: { mockRestore(): void }[] = [];
+	beforeAll(() => {
+		spies = (['log', 'warn'] as const).map((k) => vi.spyOn(console, k).mockImplementation(() => {}));
+	});
+	afterAll(() => {
+		stopCollector();
+		ha.close();
+		Object.assign(config, before);
+		for (const s of spies) s.mockRestore();
+		rmSync(dir, { recursive: true });
+	});
+
+	it('keeps the true observation time and reports the station offline', async () => {
+		Object.assign(config, {
+			tempestToken: 'placeholder', tempestSource: 'ha', haUrl: ha.url(), haToken: 'good-token', haWeatherEntity: null,
+			haEntities: {}, stationElevation: 8, tempestSerial: null, tempestStationId: null, dataDir: dir,
+			latitude: null, longitude: null, purpleAirKey: null
+		});
+		await startCollector();
+		const reported = Date.parse(ha.reported!);
+		const expected = reported - (reported % 60_000);
+		await expect.poll(() => getStationInfo().lastObservation, { timeout: 5000 }).toBe(expected);
+		// Statistics the recorder keeps repeating must not count as newer observations.
+		await expect.poll(() => getStore()!.history('airTemp', 'all').points.length).toBeGreaterThan(0);
+		expect(getStore()!.latestObs()!.time).toBe(expected);
+		expect(getStationInfo().online).toBe(false);
+
+		ha.change('sensor.st_temperature', '66', '°F', { }, new Date().toISOString());
+		await expect.poll(() => getStationInfo().online, { timeout: 8000 }).toBe(true);
+	}, 20_000);
 });
