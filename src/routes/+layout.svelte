@@ -43,6 +43,9 @@
 </svelte:head>
 <svelte:window bind:scrollY />
 
+{#if page.url.pathname === '/embed'}
+	<main>{@render children()}</main>
+{:else}
 <div class="root" data-theme={dark ? 'dark' : 'light'}>
 	<header class={[scrollY > 4 && 'scrolled']}>
 		<div class="bar">
@@ -100,6 +103,7 @@
 		{/each}
 	</nav>
 </div>
+{/if}
 
 <style>
 	.root { min-height: 100dvh; display: flex; flex-direction: column; color: var(--text); background: linear-gradient(var(--bg-top), var(--bg) 700px) var(--bg); padding-bottom: var(--bottom-bar-h); }

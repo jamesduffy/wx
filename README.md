@@ -132,6 +132,12 @@ Docker's bridge network does not receive LAN broadcasts, so deploy [docker-compo
 - If the host has a firewall, allow inbound UDP 50222 from the LAN, and TCP `APP_PORT` from wherever the tunnel connects.
 - The web server listens directly on the host. Point the tunnel at `http://<docker-host>:3000` (your `APP_PORT`). `APP_BIND` sets the listen address: if `cloudflared` runs on the same host outside Docker, or with host networking, use `127.0.0.1` and point it at `http://localhost:3000`.
 
+## Embedding in Home Assistant
+
+Other sites cannot show this one in a frame unless you list them. Set `FRAME_ANCESTORS` to the address you open Home Assistant at, such as `https://home.example.com`. If you use more than one (a local one and a remote one), separate them with spaces. Then redeploy and add a **Webpage** card or dashboard pointing at the site.
+
+`/embed` shows only Poppy and the current weather, for a card or a smart display. To cast it to a Google display, make a dashboard view of type **Panel** with one Webpage card for `https://your-site/embed`, then cast that view. While casting, the page that frames the site is Home Assistant's cast receiver, so add `https://cast.home-assistant.io` to `FRAME_ANCESTORS` too.
+
 ### Behind the proxy
 
 The tunnel connects to the app over plain HTTP, so adapter-node has to be told how the outside world sees it:
@@ -143,7 +149,7 @@ The tunnel connects to the app over plain HTTP, so adapter-node has to be told h
 
 - **Caching:** let the app's `Cache-Control` headers decide. Set Browser Cache TTL to **Respect Existing Headers**, and do not add rules that cache everything or override origin TTLs: live data is sent as `no-store`.
 - **Service worker:** also add a Cache Rule (Caching, Cache Rules) matching URI path equals `/service-worker.js` with **Bypass cache**, so browsers pick up new releases straight away.
-- **HTTPS:** turn on **Always Use HTTPS** and **HSTS** (SSL/TLS, Edge Certificates). The app does not send HSTS itself. Enable "include subdomains" only if everything under the domain serves HTTPS.
+- **HTTPS:** turn on **Always Use HTTPS** and **HSTS** (SSL/TLS, Edge Certificates). The app also sends HSTS itself. Enable "include subdomains" only if everything under the domain serves HTTPS.
 - **Rate limiting:** under Security, WAF, add a rate limiting rule for requests to `wx.duffy.xyz` whose path starts with `/api/`, counted per IP (for example 50 requests in 10 seconds, then block). This backs up the app's own limits.
 
 ### LAN hardening

@@ -67,6 +67,8 @@ services:
       LOCATION_SECRET: "${LOCATION_SECRET:-}"
       TZ: "${TZ:-America/Los_Angeles}"
       SITE_URL: "${SITE_URL:-https://wx.duffy.xyz}"
+      # Sites that may embed this one, e.g. your Home Assistant address. Empty: none.
+      FRAME_ANCESTORS: "${FRAME_ANCESTORS:-}"
       NWS_USER_AGENT: "${NWS_USER_AGENT:-duffy-wx weather site}"
       VAPID_PUBLIC_KEY: "${VAPID_PUBLIC_KEY:-}"
       VAPID_PRIVATE_KEY: "${VAPID_PRIVATE_KEY:-}"

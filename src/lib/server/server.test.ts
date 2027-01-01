@@ -5,7 +5,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { aqiCategory, correctPm25, pm25ToAqi } from './aqi';
 import { bus } from './bus';
 import { Store, type Obs } from './db';
-import { withSecurityHeaders } from './headers';
+import { frameAncestors, withSecurityHeaders } from './headers';
 import { installStaticHeaders } from './static-headers';
 import { createServer } from 'node:http';
 import { roundCurrent } from './round';
@@ -208,6 +208,22 @@ describe('coarse history buckets', () => {
 		const row = (m: number) => [t / 1000 + m * 60, 0, 1, 2, 0, 3, 1000, 10, 50, 0, 0, 0, 1, 0, 0, 0, 2.6, 1];
 		const rows = parseObservations({ type: 'obs_st', obs: [row(0), row(5), row(10), row(15)] }, 0);
 		expect(rows.map((r) => r.intervalMin)).toEqual([5, 5, 5, 5]);
+	});
+});
+
+describe('framing by other sites', () => {
+	it('keeps only web origins from FRAME_ANCESTORS', () => {
+		expect(frameAncestors('https://home.example.com/lovelace, http://192.0.2.5:8123')).toEqual([
+			'https://home.example.com',
+			'http://192.0.2.5:8123'
+		]);
+		expect(frameAncestors("* 'self' file:///x https://*.example.com https://a;script-src")).toEqual([]);
+	});
+
+	it('names the allowed sites instead of denying all frames', () => {
+		const h = withSecurityHeaders(new Response('ok'), ['https://home.example.com']).headers;
+		expect(h.get('content-security-policy')).toBe("frame-ancestors 'self' https://home.example.com");
+		expect(h.get('x-frame-options')).toBeNull();
 	});
 });
 
