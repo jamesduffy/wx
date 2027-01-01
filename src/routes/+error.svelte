@@ -2,7 +2,7 @@
 	import { page } from '$app/state';
 </script>
 
-<svelte:head><title>Not found · Duffy WX</title></svelte:head>
+<svelte:head><title>Not found · Poppy WX</title></svelte:head>
 
 <div class="page">
 	<div class="card">

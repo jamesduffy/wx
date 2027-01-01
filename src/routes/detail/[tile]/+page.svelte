@@ -91,7 +91,7 @@
 	});
 </script>
 
-<svelte:head><title>{tile.title} · Duffy WX</title></svelte:head>
+<svelte:head><title>{tile.title} · Poppy WX</title></svelte:head>
 
 <div class="page">
 	<div>

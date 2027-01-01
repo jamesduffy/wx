@@ -49,7 +49,7 @@
 <div class="root" data-theme={dark ? 'dark' : 'light'}>
 	<header class={[scrollY > 4 && 'scrolled']}>
 		<div class="bar">
-			<a class="brand" href="/">Duffy WX</a>
+			<a class="brand" href="/">Poppy WX</a>
 			<nav class="top-nav" aria-label="Main">
 				{#each links as l (l.href)}
 					<a href={l.href} aria-current={current(l.href)}><span>{l.label}</span></a>

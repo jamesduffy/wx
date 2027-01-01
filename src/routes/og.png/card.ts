@@ -59,7 +59,7 @@ export function cardSvg(
 	const text = (y: number, size: number, value: string, weight = 400, opacity = 1) =>
 		`<text x="72" y="${y}" font-family="Poppins" font-size="${size}" font-weight="${weight}" fill="#fff" fill-opacity="${opacity}">${escape(value)}</text>`;
 
-	const lines = [text(96, 34, 'Duffy WX', 600)];
+	const lines = [text(96, 34, 'Poppy WX', 600)];
 	if (current) {
 		const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone }).format(current.time);
 		lines.push(

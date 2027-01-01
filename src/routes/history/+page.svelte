@@ -35,7 +35,7 @@
 	);
 </script>
 
-<svelte:head><title>History and records · Duffy WX</title></svelte:head>
+<svelte:head><title>History and records · Poppy WX</title></svelte:head>
 
 <div class="page">
 	<div>

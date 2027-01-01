@@ -39,7 +39,7 @@
 </script>
 
 <svelte:head>
-	<title>{c ? `${deg(c.airTemp, u)} ${condition} · ` : ''}Duffy WX</title>
+	<title>{c ? `${deg(c.airTemp, u)} ${condition} · ` : ''}Poppy WX</title>
 	<meta name="description" content="Live conditions, forecast and history from our backyard weather station." />
 </svelte:head>
 

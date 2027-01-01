@@ -26,7 +26,7 @@ export async function register(
 	if (options.welcome && !unchanged) {
 		if (!known && store.full(options)) return 'full';
 		const payload = JSON.stringify({
-			title: 'Duffy WX notifications are on',
+			title: 'Poppy WX notifications are on',
 			body: "I'll let you know when the weather turns.",
 			tag: 'welcome',
 			url: '/'

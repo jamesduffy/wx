@@ -1,6 +1,6 @@
 # duffy-wx
 
-Duffy WX: the public site at [wx.duffy.xyz](https://wx.duffy.xyz), fed by a Tempest weather station through Home Assistant, with air quality from PurpleAir and alerts from the National Weather Service.
+Poppy WX: the public site at [wx.duffy.xyz](https://wx.duffy.xyz), fed by a Tempest weather station through Home Assistant, with air quality from PurpleAir and alerts from the National Weather Service.
 
 SvelteKit (adapter-node), TypeScript and SQLite (`node:sqlite`), shipped as one Docker image. The design is described in [docs/PLAN.md](docs/PLAN.md).
 

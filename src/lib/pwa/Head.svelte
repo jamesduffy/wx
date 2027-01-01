@@ -17,13 +17,13 @@
 	<link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png?v={version}" />
 	<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png?v={version}" />
 	<meta name="mobile-web-app-capable" content="yes" />
-	<meta name="application-name" content="Duffy WX" />
-	<meta name="apple-mobile-web-app-title" content="Duffy WX" />
+	<meta name="application-name" content="Poppy WX" />
+	<meta name="apple-mobile-web-app-title" content="Poppy WX" />
 	<meta name="apple-mobile-web-app-capable" content="yes" />
 	<meta name="apple-mobile-web-app-status-bar-style" content="default" />
 	<meta property="og:type" content="website" />
-	<meta property="og:site_name" content="Duffy WX" />
-	<meta property="og:title" content="Duffy WX" />
+	<meta property="og:site_name" content="Poppy WX" />
+	<meta property="og:title" content="Poppy WX" />
 	<meta property="og:description" content={description} />
 	<meta property="og:url" content={base} />
 	<meta property="og:image" content="{base}/og.png?v={cardVersion}" />

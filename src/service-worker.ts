@@ -11,7 +11,7 @@ const resolve = (path: string) => new URL(path, sw.location.href).pathname;
 const IMMUTABLE = new Set(immutable.map((a) => resolve(a.path)));
 const STATIC = new Set(assets.map((a) => resolve(a.path)).filter((p) => p !== '/robots.txt'));
 
-const OFFLINE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline · Duffy WX</title><body style="font:16px system-ui;text-align:center;padding:4rem 1rem"><h1>Offline</h1><p>Duffy WX can't reach the weather station. Try again once you're connected.</p>`;
+const OFFLINE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline · Poppy WX</title><body style="font:16px system-ui;text-align:center;padding:4rem 1rem"><h1>Offline</h1><p>Poppy WX can't reach the weather station. Try again once you're connected.</p>`;
 
 /**
  * Static files, the home page and only the code that page names. Code loaded on demand (the
@@ -112,7 +112,7 @@ sw.addEventListener('push', (event) => {
 	}
 	// every push must show a notification, or browsers revoke the subscription
 	event.waitUntil(
-		sw.registration.showNotification(data.title ?? 'Duffy WX', {
+		sw.registration.showNotification(data.title ?? 'Poppy WX', {
 			body: data.body,
 			tag: data.tag,
 			icon: '/icons/icon-192.png',

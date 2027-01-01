@@ -9,8 +9,8 @@ const icon = (file: string, size: number, purpose = 'any') => ({
 
 const manifest = {
 	id: '/',
-	name: 'Duffy WX',
-	short_name: 'Duffy WX',
+	name: 'Poppy WX',
+	short_name: 'Poppy WX',
 	description: 'Live conditions, forecast and history from our backyard weather station.',
 	start_url: '/',
 	scope: '/',

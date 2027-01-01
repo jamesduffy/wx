@@ -1,6 +1,6 @@
-# Duffy WX (wx.duffy.xyz): build plan
+# Poppy WX (wx.duffy.xyz): build plan
 
-Duffy WX: a public, showcase-quality weather site fed by our Tempest, for family first and curious neighbors second.
+Poppy WX: a public, showcase-quality weather site fed by our Tempest, for family first and curious neighbors second.
 
 ## Decisions
 

@@ -28,7 +28,7 @@
 	<aside class="install" aria-label="Install this app">
 		<img src="/icons/icon-192.png" alt="" width="40" height="40" />
 		{#if prompt}
-			<p>Keep Duffy WX one tap away.</p>
+			<p>Keep Poppy WX one tap away.</p>
 			<button class="primary" onclick={install}>Install</button>
 		{:else}
 			<p>Add to your Home Screen: tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>.</p>

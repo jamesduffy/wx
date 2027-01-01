@@ -19,7 +19,7 @@
 	const last = $derived(live.snapshot?.current?.time ?? s?.lastObservation ?? null);
 </script>
 
-<svelte:head><title>Station · Duffy WX</title></svelte:head>
+<svelte:head><title>Station · Poppy WX</title></svelte:head>
 
 <div class="page">
 	<h1>The station</h1>

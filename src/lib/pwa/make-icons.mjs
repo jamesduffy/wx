@@ -28,7 +28,7 @@ for (const [file, svg, width] of /** @type {[string, string, number][]} */ ([
 
 // Served by /og.png if drawing the live share card ever fails.
 const poppy = art.replace(/<svg([^>]*?) width="512" height="512"/, '<svg$1 x="760" y="125" width="380" height="380"');
-const card = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630"><rect width="1200" height="630" fill="#2f74c4"/><g font-family="Poppins" fill="#fff"><text x="72" y="310" font-size="120" font-weight="600">Duffy WX</text><text x="76" y="380" font-size="40">Live backyard weather</text><text x="76" y="562" font-size="28">wx.duffy.xyz</text></g>${poppy}</svg>`;
+const card = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630"><rect width="1200" height="630" fill="#2f74c4"/><g font-family="Poppins" fill="#fff"><text x="72" y="310" font-size="120" font-weight="600">Poppy WX</text><text x="76" y="380" font-size="40">Live backyard weather</text><text x="76" y="562" font-size="28">wx.duffy.xyz</text></g>${poppy}</svg>`;
 const font = (/** @type {string} */ name) =>
 	fileURLToPath(new URL(`../server/push/fonts/Poppins-${name}.ttf`, import.meta.url));
 writeFileSync(

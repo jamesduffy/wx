@@ -28,7 +28,7 @@
 </script>
 
 <svelte:head>
-	<title>Duffy WX</title>
+	<title>Poppy WX</title>
 	<meta name="robots" content="noindex" />
 </svelte:head>
 
